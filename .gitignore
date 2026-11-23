@@ -14,3 +14,6 @@ oradata/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Respaldos completos de Oracle y comprobantes locales
+backups/

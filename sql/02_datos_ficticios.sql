@@ -491,11 +491,11 @@ INSERT INTO regla_combustible (
 INSERT INTO transaccion (
     id_transaccion, id_surtidor, id_persona,
     id_usuario, tipo_transaccion,
-    fecha_hora, estado
+    fecha_hora, estado, estado_despacho
 ) VALUES (
     1, 1, 1,
     1, 'CARGA_VEHICULAR',
-    TIMESTAMP '2026-11-10 10:00:00', 'APROBADA'
+    TIMESTAMP '2026-11-10 10:00:00', 'APROBADA', 'DESPACHADA'
 );
 
 INSERT INTO detalle_transaccion (
@@ -523,11 +523,11 @@ INSERT INTO carga_vehicular (
 INSERT INTO transaccion (
     id_transaccion, id_surtidor, id_persona,
     id_usuario, tipo_transaccion,
-    fecha_hora, estado
+    fecha_hora, estado, estado_despacho
 ) VALUES (
     2, 1, 1,
     1, 'CARGA_VEHICULAR',
-    TIMESTAMP '2026-11-10 17:00:00', 'OBSERVADA'
+    TIMESTAMP '2026-11-10 17:00:00', 'OBSERVADA', 'DESPACHADA'
 );
 
 INSERT INTO detalle_transaccion (
@@ -555,21 +555,26 @@ INSERT INTO alerta (
     id_alerta, id_regla, id_transaccion,
     id_vehiculo, id_usuario_revisor,
     fecha, nivel, detalle,
-    estado, fecha_revision
+    estado, fecha_revision, valor_observado, valor_umbral_aplicado, id_unidad_evaluacion, inicio_ventana, fin_ventana, clave_deteccion, origen_evidencia
 ) VALUES (
     1, 1, 2,
     1, NULL,
     TIMESTAMP '2026-11-10 17:01:00',
     'ALTA',
     'Carga de 55 litros en vehículo con capacidad declarada de 50 litros',
-    'PENDIENTE', NULL
+    'PENDIENTE', NULL, 55, 50, 1, TIMESTAMP '2026-11-10 17:00:00', TIMESTAMP '2026-11-10 17:00:00', 'DEMO-CAPACIDAD-TX2', 'SIMULADA'
 );
 
--- Recepcion, ajuste y medicion para comprobar el balance: 1000+500-30-2=1468.
+-- Recepcion, ajuste y medicion para comprobar el balance: 1000+500-30-55-2=1413.
 INSERT INTO recepcion_combustible(id_recepcion,id_tanque,id_estacion,id_entidad,id_combustible,id_tipo_tarifa,cantidad,fecha_hora,nro_documento)
 VALUES(1,1,1,2,1,1,500,TIMESTAMP '2026-11-10 08:00:00','RECEP-FICT-001');
 INSERT INTO ajuste_inventario(id_ajuste,id_tanque,id_usuario,fecha_hora,cantidad,motivo)
 VALUES(1,1,1,TIMESTAMP '2026-11-10 18:00:00',-2,'Merma ficticia documentada');
 INSERT INTO medicion_tanque(id_medicion,id_tanque,fecha_hora,cantidad,observacion)
-VALUES(1,1,TIMESTAMP '2026-11-10 19:00:00',1468,'Lectura ficticia de cierre');
+VALUES(1,1,TIMESTAMP '2026-11-10 19:00:00',1413,'Lectura ficticia de cierre');
+-- Referencia inventada para el laboratorio; no describe consumo real ni una norma.
+INSERT INTO referencia_consumo(id_referencia,id_tipo_vehiculo,id_tipo_uso,id_combustible,
+  cilindrada_desde,cilindrada_hasta,cantidad_esperada,periodo_minutos,vigente_desde,metodologia)
+VALUES(1,2,1,1,1000,2000,40,1440,DATE '2026-01-01',
+  'ESCENARIO SINTETICO: abastecimiento adquirido esperado de 40 L por 24 h para esta categoria. No es medicion de consumo del motor.');
 COMMIT;

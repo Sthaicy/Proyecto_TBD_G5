@@ -1,68 +1,58 @@
-# Revision del modelo de datos
+# Revision y evolucion del modelo
 
-Actualizacion del 18 de noviembre de 2026 para el proyecto de control de
-combustible. El esquema SQL es la referencia ejecutable; los diagramas PDF
-anteriores deben actualizarse para reflejar estos cambios.
+Actualizacion del 23 de noviembre de 2026. El modelo tiene 40 tablas de negocio y
+una de versionado: 41 en total. Esta entrega aplica las ampliaciones estructurales
+del apartado 3.1 sin declarar terminado el sistema completo.
 
-| Observacion | Cambio aplicado |
+## Cambios
+
+| Necesidad | Implementacion |
 |---|---|
-| Capacidad repetida en combustible | Retirada de `combustible`; conservada en `vehiculo_combustible`. La ficha tecnica mantiene la capacidad de fabrica del modelo. |
-| Significado de origen | `combustible.origen` conserva procedencia. El del vehiculo se llama `origen_instalacion`. Ejemplos: procedencia DESCONOCIDO e instalacion FABRICA. |
-| Detalle sin transaccion | `id_transaccion NOT NULL` y FK. |
-| Carga sin subvencion | `id_beneficio` admite NULL. No sustituye la futura validacion de elegibilidad del beneficio y la tarifa. |
-| Cantidades invalidas | CHECK de volumen, capacidad, precios, bidones, tipo de cambio, fechas e importes. Mediciones aceptan cero; ajustes aceptan signo pero no cero. |
-| Identificacion de estaciones | `codigo_anh` obligatorio y unico; los ejemplos estan marcados como ficticios. |
-| Inventario fisico | `tanque`, `medicion_tanque`, `ajuste_inventario`; recepciones y surtidores identifican su tanque. FK compuestas impiden mezclar estacion o combustible. |
-| Precio, tarifa y combustible contradictorios | FK compuesta contra `precio_combustible` que incluye el precio unitario en Bs. Validacion de vigencia y proteccion del historial. |
-| Combustible incompatible con surtidor | Combustible en transaccion ligado al surtidor mediante FK compuesta; el detalle debe coincidir con la transaccion. |
-| Subtipos inconsistentes o inexistentes | CHECK, FK compuestas, referencias diferidas desde transaccion y trigger que completa referencias. Es obligatorio insertar padre y subtipo antes del COMMIT. |
-| Indices | Indices adicionales sobre FK y fechas de inventario; comprobar planes con datos finales. |
-| IDs manuales | Identidades desde 1.000.000 en claves simples independientes; claves compuestas y subtipos mantienen su funcion. |
+| Referencia cuantitativa de abastecimiento esperado | `referencia_consumo`: categoria, uso, combustible, rango de cilindrada, cantidad, periodo en minutos, vigencias y metodologia. Se impiden referencias ambiguas por rangos y fechas. |
+| Seguimiento de alertas | `historial_alerta`, generado al crear/revisar alertas; usuario funcional cuando se conoce, usuario tecnico, estados, fecha y observacion. |
+| Habilitar reglas y conservar versiones | `regla.estado`, `version_num`, `id_regla_anterior`; se impide cambiar el significado de reglas usadas por alertas. |
+| Reconstruir una evaluacion | Valores observado/umbral, unidad, ventana, referencia, origen y clave de deteccion en `alerta`. La evidencia original no se sobrescribe al revisar. |
+| Inventario fisico | `transaccion.estado_despacho` independiente de `estado`; las vistas descuentan DESPACHADA. |
+| Capacidad historica | Fotografia de capacidad en `carga_vehicular`; CAPTURADA para nuevas cargas, RECONSTRUIDA para valores antiguos y NO_APLICA fuera del alcance de litros. |
+| Propiedad historica | Trigger compuesto contra intervalos superpuestos, incluso en inserciones multiples; intervalos [inicio,fin). |
+| Versionado del esquema | `version_esquema` registra la migracion 001 tras verificar estructura y conteos conservados. |
+| Instalacion anterior incompleta | Se completa la definicion de triggers/vistas que podia faltar por ORA-01408. Se elimina el intento de crear el indice duplicado de mediciones. |
 
-## Control de inventario
+## Migracion y compatibilidad
 
-El tanque define capacidad, stock inicial y fecha inicial. Las cantidades usan
-la unidad del combustible, sin convertir GNV en m3 a litros.
+La migracion conserva filas y columnas anteriores. No renombra ni elimina objetos
+referenciados por las consultas existentes. Requiere el esquema anterior de 38
+tablas; una version de 35 tablas necesita otro diagnostico/migracion.
 
-`v_balance_tanque` calcula stock inicial + recepciones - ventas aprobadas + ajustes.
-`v_conciliacion_tanque` compara la ultima lectura fisica con los movimientos hasta
-esa misma fecha. No se mezclan movimientos posteriores con una lectura anterior.
-El ejemplo produce saldo 1468 y diferencia cero. Los saldos negativos se muestran
-para investigacion; no existe un motor de reserva/bloqueo de stock concurrente.
+Los despachos ambiguos permanecen POR_CONFIRMAR. Las alertas antiguas reciben un
+evento IMPORTACION sin inventar revisiones, umbrales o valores observados. No se
+rellenan referencias sinteticas automaticamente en una base ya poblada.
 
-Reasignar un surtidor con transacciones o cambiar el stock inicial de un tanque
-con movimientos se rechaza para conservar el historial. Para una correccion usar
-un ajuste justificado o crear otro equipo, segun el caso.
+La capacidad antigua se reconstruye a partir del dato actual y se etiqueta como
+tal, porque antes no se almacenaba una fotografia historica. Una regla nueva debe
+cerrar/inactivar la version anterior cuando corresponda; no debe alterar su significado.
 
-## Instalacion y compatibilidad
+Ver [procedimiento de actualizacion](actualizar_base_existente.md).
 
-El nuevo esquema tiene 38 tablas en vez de 35. Los scripts iniciales crean un
-esquema nuevo; no son un parche para una base existente. Crear una instalacion
-nueva no migra los datos del entorno comunitario. No borrar bases o volumenes
-para aplicar estos cambios. Las identidades permiten conservar IDs de ejemplos
-inferiores a 1.000.000; importar IDs superiores requiere sincronizacion.
+## Alcance del escenario simulado
 
-La moneda operativa es Bs y el catalogo exige `precio_bs`. `precio_usd` permanece
-como dato informativo. La conversion automatica por tipo de cambio necesita una
-regla de negocio adicional y no se presume en los detalles.
+Datos ficticios y combustibles liquidos para los controles de capacidad y referencia.
+La referencia de 40 L/24 h del ejemplo no es una norma ni consumo medido del motor.
+La cantidad adquirida puede analizarse contra un patron inventado y documentado.
+Las unidades del catalogo no se convierten implicitamente: m3 no equivale a litros.
 
-La procedencia en el catalogo es una interpretacion provisional del atributo
-`origen`. Si un mismo combustible cambia de origen entre entregas, se debera
-mover esa informacion a recepciones/lotes y ajustar su trazabilidad.
+Las revisiones requieren usuario, fecha y observacion y respetan transiciones de
+estado. El trigger que impide UPDATE/DELETE sobre el historial es una proteccion
+logica; el propietario del esquema sigue siendo una cuenta administrativa capaz
+de cambiar objetos. Alba debe separar cuentas y aplicar permisos y auditoria nativa.
 
-## Pruebas y pendientes
+## Validacion y pendientes
 
-`04_pruebas_integridad.sql` comprueba datos iniciales, restricciones, valores
-negativos/cero, precio, surtidor, tipos de transaccion, obligatoriedad del subtipo,
-identidades y conciliacion. Se ejecuta en una conexion nueva y revierte sus datos.
-Los saltos de identidades son normales. El README contiene el procedimiento.
+Se verificaron instalacion nueva y migracion/reentrada en Oracle oficial, consultas,
+43 comprobaciones de integridad y 31 de evolucion. El respaldo se comprobo usando
+un volumen desechable, no el volumen real de la usuaria. La base real no se migro.
 
-Los datos de ejemplo no son la poblacion final y la alerta se inserta manualmente.
-Quedan para los responsables respectivos: carga masiva, seguridad/auditoria,
-reglas automaticas, dashboard, Cloud, backup/restauracion y diagramas finales.
-
-La revision estatica del 18/11/2026 comprobo 38 tablas, 81 inserciones y 73 FK,
-sin discrepancias de columnas o claves en los datos iniciales. No se ejecutaron
-los scripts en un motor Oracle durante esta actualizacion: la imagen oficial
-estaba descargando con lentitud. La compilacion PL/SQL y las pruebas funcionales
-quedan expresamente pendientes de ejecucion; no se presentan como aprobadas.
+Siguen pendientes motor de reglas, procedimientos de registro completo, generacion
+automatica de alertas, poblacion masiva, dashboard, permisos operativos, auditoria
+nativa, Cloud, diagramas y diccionario actualizados. La 3FN requiere revisar las
+redundancias protegidas por FK que se conservan del esquema anterior por compatibilidad.

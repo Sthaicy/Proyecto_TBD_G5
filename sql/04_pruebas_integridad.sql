@@ -23,7 +23,7 @@ BEGIN
   SAVEPOINT pruebas_inicio;
   comprobar(USER='FUEL_APP' AND SYS_CONTEXT('USERENV','CON_NAME')='FREEPDB1','Usuario y PDB');
   SELECT COUNT(*) INTO n FROM user_tables;
-  comprobar(n=38,'38 tablas');
+  comprobar(n=41,'41 tablas');
   SELECT COUNT(*) INTO n FROM user_objects WHERE status='INVALID';
   comprobar(n=0,'Sin objetos invalidos');
   SELECT COUNT(*) INTO n FROM user_constraints WHERE status<>'ENABLED' OR validated<>'VALIDATED';
@@ -33,7 +33,7 @@ BEGIN
   SELECT SUM(cantidad) INTO saldo FROM detalle_transaccion;
   comprobar(saldo=85,'85 litros en las dos operaciones de ejemplo');
   SELECT saldo_teorico INTO saldo FROM v_balance_tanque WHERE id_tanque=1;
-  comprobar(saldo=1468,'Balance 1000 + 500 - 30 - 2 = 1468');
+  comprobar(saldo=1413,'Balance 1000 + 500 - 30 - 55 - 2 = 1413');
   SELECT c.diferencia INTO diferencia FROM v_conciliacion_tanque c WHERE id_tanque=1;
   comprobar(diferencia=0,'Medicion fisica coincide a la fecha de corte');
 
@@ -68,7 +68,7 @@ BEGIN
 
   SAVEPOINT subtipo;
   DELETE FROM carga_vehicular WHERE id_transaccion=1;
-  rechazar('SET CONSTRAINTS ALL IMMEDIATE',-2291,'FK_TX_CARGA');
+  rechazar('SET CONSTRAINTS ALL IMMEDIATE',-2292,'FK_TX_CARGA');
   ROLLBACK TO subtipo;
   EXECUTE IMMEDIATE 'SET CONSTRAINTS ALL DEFERRED';
 
@@ -110,7 +110,7 @@ BEGIN
   SELECT COUNT(*) INTO n FROM transaccion;
   comprobar(n=2,'Sin transacciones temporales');
   SELECT saldo_teorico INTO saldo FROM v_balance_tanque WHERE id_tanque=1;
-  comprobar(saldo=1468,'Sin movimientos temporales');
+  comprobar(saldo=1413,'Sin movimientos temporales');
   DBMS_OUTPUT.PUT_LINE('TOTAL: '||pruebas||' comprobaciones correctas.');
 EXCEPTION WHEN OTHERS THEN
   ROLLBACK;

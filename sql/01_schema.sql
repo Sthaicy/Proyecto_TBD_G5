@@ -712,7 +712,7 @@ CREATE INDEX ix_fk_119_auditoria ON auditoria(id_usuario);
 
 CREATE INDEX ix_fk_120_tiempo_viaje ON tiempo_viaje(id_destino);
 
-CREATE INDEX ix_med_fecha ON medicion_tanque(id_tanque, fecha_hora);
+-- uk_med_fecha ya crea el indice (id_tanque, fecha_hora); no duplicarlo.
 CREATE INDEX ix_aj_fecha ON ajuste_inventario(id_tanque, fecha_hora);
 
 
@@ -774,3 +774,6 @@ COMMENT ON COLUMN vehiculo_combustible.origen_instalacion IS 'Origen de instalac
 COMMENT ON COLUMN tanque.capacidad IS 'Capacidad expresada en la unidad del combustible asociado, no necesariamente litros.';
 COMMENT ON COLUMN transaccion.ref_carga IS 'Completada por trigger. FK diferida: la carga debe existir antes de COMMIT.';
 COMMENT ON COLUMN transaccion.ref_bidon IS 'Completada por trigger. FK diferida: la compra debe existir antes de COMMIT.';
+
+-- Instalacion nueva y actualizacion comparten una migracion versionada.
+@/workspace/sql/migraciones/001_evolucion_3_1.sql

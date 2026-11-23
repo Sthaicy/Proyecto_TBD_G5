@@ -40,7 +40,7 @@ PROMPT 11. ¿Cuál es el importe de las operaciones aprobadas por estación y d�
 SELECT e.id_estacion, e.nombre AS estacion, TRUNC(CAST(t.fecha_hora AS DATE)) AS fecha, SUM(d.monto_bs) AS importe_aprobado_bs FROM estacion_servicio e JOIN surtidor s ON s.id_estacion = e.id_estacion JOIN transaccion t ON t.id_surtidor = s.id_surtidor JOIN detalle_transaccion d ON d.id_transaccion = t.id_transaccion WHERE t.estado = 'APROBADA' GROUP BY e.id_estacion, e.nombre, TRUNC(CAST(t.fecha_hora AS DATE)) ORDER BY fecha, e.nombre;
 
 PROMPT 12. ¿Qué cargas en litros superan la capacidad declarada del tanque del vehículo?
-SELECT v.placa, t.id_transaccion, t.fecha_hora, c.nombre AS combustible, SUM(d.cantidad) AS litros_cargados, vc.capacidad_lt, SUM(d.cantidad) - vc.capacidad_lt AS exceso_litros FROM carga_vehicular cv JOIN vehiculo v ON v.id_vehiculo = cv.id_vehiculo JOIN transaccion t ON t.id_transaccion = cv.id_transaccion JOIN detalle_transaccion d ON d.id_transaccion = t.id_transaccion JOIN vehiculo_combustible vc ON vc.id_vehiculo = v.id_vehiculo AND vc.id_combustible = d.id_combustible JOIN combustible c ON c.id_combustible = d.id_combustible JOIN unidad_medida u ON u.id_unidad = c.id_unidad WHERE u.simbolo = 'L' GROUP BY v.id_vehiculo, v.placa, t.id_transaccion, t.fecha_hora, c.id_combustible, c.nombre, vc.capacidad_lt HAVING SUM(d.cantidad) > vc.capacidad_lt ORDER BY t.fecha_hora;
+SELECT v.placa, t.id_transaccion, t.fecha_hora, c.nombre AS combustible, SUM(d.cantidad) AS litros_cargados, cv.capacidad_aplicada_lt, SUM(d.cantidad) - cv.capacidad_aplicada_lt AS exceso_litros FROM carga_vehicular cv JOIN vehiculo v ON v.id_vehiculo = cv.id_vehiculo JOIN transaccion t ON t.id_transaccion = cv.id_transaccion JOIN detalle_transaccion d ON d.id_transaccion = t.id_transaccion JOIN combustible c ON c.id_combustible = d.id_combustible JOIN unidad_medida u ON u.id_unidad = c.id_unidad WHERE u.simbolo = 'L' GROUP BY v.id_vehiculo, v.placa, t.id_transaccion, t.fecha_hora, c.id_combustible, c.nombre, cv.capacidad_aplicada_lt HAVING SUM(d.cantidad) > cv.capacidad_aplicada_lt ORDER BY t.fecha_hora;
 
 PROMPT 13. ¿Qué alertas están pendientes y con qué regla están relacionadas?
 SELECT a.id_alerta, a.fecha, v.placa, tr.codigo AS tipo_regla, r.descripcion AS regla, a.nivel, a.detalle FROM alerta a JOIN regla r ON r.id_regla = a.id_regla JOIN tipo_regla tr ON tr.id_tipo_regla = r.id_tipo_regla LEFT JOIN vehiculo v ON v.id_vehiculo = a.id_vehiculo WHERE a.estado = 'PENDIENTE' ORDER BY a.fecha;
@@ -65,3 +65,11 @@ SELECT e.id_estacion, e.nombre, e.direccion FROM estacion_servicio e WHERE NOT E
 
 PROMPT 20. ¿Cuál es el historial de propietarios del vehículo con placa 1234ABC?
 SELECT v.placa, p.ci, p.nombres || ' ' || p.apellidos AS propietario, rr.nro_inscripcion, rr.fecha_inicio, rr.fecha_fin FROM registro_ruat rr JOIN vehiculo v ON v.id_vehiculo = rr.id_vehiculo JOIN persona p ON p.id_persona = rr.id_persona WHERE v.placa = '1234ABC' ORDER BY rr.fecha_inicio;
+
+-- Pendientes de clasificar tras una migracion; no se asume despacho fisico.
+SELECT id_transaccion,fecha_hora,estado,estado_despacho FROM transaccion WHERE estado_despacho='POR_CONFIRMAR';
+SELECT * FROM referencia_consumo;
+SELECT * FROM historial_alerta ORDER BY id_alerta,fecha_hora,id_historial;
+
+SELECT * FROM v_balance_tanque ORDER BY id_tanque;
+SELECT * FROM v_conciliacion_tanque ORDER BY id_tanque;

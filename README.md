@@ -6,6 +6,12 @@ Sistema de control y monitoreo de combustible para Taller de Base de Datos.
 - Bustamante Escobar Jhosselin Sthaicy
 - Cortez Ramirez Rogelio Jose
 
+## Si ya tienes tablas creadas
+
+Sigue [Actualizar la base existente](documentacion/actualizar_base_existente.md).
+No vuelvas a ejecutar creacion de usuario, esquema ni datos iniciales. La migracion
+001 actualiza la version anterior de 38 tablas sin recrear su volumen.
+
 ## Estado y alcance
 
 La configuracion utiliza la imagen oficial completa
@@ -13,25 +19,26 @@ La configuracion utiliza la imagen oficial completa
 `fuel-oracle-oficial`, el volumen `fuel-oracle-oficial-data` y el servicio Oracle
 `FREEPDB1`. El puerto publicado en Debian es `127.0.0.1:1522`.
 
-El esquema actualizado contiene **38 tablas**, dos vistas de inventario,
+El esquema actualizado contiene **41 tablas**, dos vistas de inventario,
 identificadores automaticos y restricciones de integridad. Los datos iniciales
 incluyen dos transacciones, una alerta manual, cinco tanques y un ejemplo de
 recepcion, merma y medicion. Son datos de demostracion: todavia no cumplen el
 volumen final de 50.000 operaciones ni generan alertas automaticamente.
 
-Estos scripts son para una **base nueva**. No ejecutar `01_schema.sql` sobre las
-35 tablas anteriores. No hay una migracion automatica de datos existentes:
-antes de modificar un entorno ya poblado se necesita respaldo y una migracion
-especifica. No borrar volumenes para resolver un error.
+Los pasos de instalacion de este README son para una **base nueva**. El esquema
+incluye la migracion 001 y por eso debe ejecutarse con el montaje `/workspace/sql`
+del contenedor. Para una base existente usa la guia de actualizacion y respalda
+antes. La migracion disponible requiere la version de 38 tablas; no convierte
+una version antigua de 35 tablas. No borrar volumenes para resolver un error.
 
-## Verificacion del 18 de noviembre de 2026
+## Verificacion del 23 de noviembre de 2026
 
-Revision estatica correcta: 38 tablas, 81 inserciones, 73 FK, siete triggers y dos
-vistas. Se revisaron columnas, claves candidatas, correspondencia de los datos de
-prueba y referencias. Esto **no sustituye compilar y ejecutar los scripts en Oracle**.
-La descarga de la imagen oficial comenzo correctamente, pero no habia terminado
-al cerrar esta revision (aproximadamente 3,45 GiB comprimidos y conexion lenta).
-La validacion real de los triggers y las pruebas queda pendiente hasta el arranque.
+Se probaron en un contenedor temporal de la imagen oficial la instalacion nueva,
+la migracion desde 38 tablas (incluida una instalacion parcialmente terminada),
+la repeticion de la migracion y las consultas actuales. Pasaron 43 comprobaciones
+de integridad de los ejemplos y 31 de evolucion del modelo. La base existente de
+la usuaria no fue modificada. El respaldo se comprobo con un volumen desechable;
+no se ha realizado una restauracion de su base.
 
 ## 1 Preparar Debian
 
@@ -136,7 +143,7 @@ SELECT object_name, object_type FROM user_objects WHERE status = 'INVALID';
 EXIT;
 ```
 
-Se esperan **38 tablas**, cero objetos invalidos, dos transacciones y una alerta.
+Se esperan **41 tablas**, cero objetos invalidos, dos transacciones y una alerta.
 Si un script falla, detente: SQL*Plus sale con error. Oracle confirma el DDL de
 forma implicita, por lo que un fallo al crear objetos puede dejar un esquema
 parcial. No repetir el esquema sobre objetos existentes.
@@ -164,10 +171,11 @@ errores. Comprueban valores invalidos, coherencia de combustible/precio/surtidor
 subtipos, identidades y conciliacion. Revierten sus registros de prueba. Las
 identidades consumidas dejan saltos normales; las pruebas pueden repetirse.
 
-Para el tanque 1 se esperan: inicial 1000, recibido 500, vendido 30, ajuste -2,
-saldo teorico **1468** y diferencia fisica **0**. La carga `OBSERVADA` de 55 litros
-no se descuenta: esta version solo considera `APROBADA` como venta contabilizada.
-El equipo debe confirmar esa interpretacion de estados antes del uso final.
+Para el tanque 1 se esperan: inicial 1000, recibido 500, vendido 85, ajuste -2,
+saldo teorico **1413** y diferencia fisica **0**. Ambas cargas se entregaron en este ejemplo nuevo:
+`estado_despacho=DESPACHADA` descuenta existencias aunque la operacion este OBSERVADA.
+Una base migrada conserva las mediciones anteriores y marca los despachos ambiguos
+POR_CONFIRMAR; no tiene por que coincidir con el saldo del nuevo ejemplo.
 
 ## 6 Conexion grafica
 
@@ -191,7 +199,7 @@ SELECT COUNT(*) FROM transaccion;
 SELECT COUNT(*) FROM alerta;
 ```
 
-Deben conservarse 38, 2 y 1. El volumen no sustituye un respaldo. No ejecutar
+Deben conservarse 41, 2 y 1 en la instalacion de ejemplo. El volumen no sustituye un respaldo. No ejecutar
 `docker compose down -v`. La migracion de datos del contenedor comunitario,
 backups/restauracion, acceso Cloud y seguridad avanzada son tareas posteriores.
 
@@ -223,3 +231,24 @@ backups/restauracion, acceso Cloud y seguridad avanzada son tareas posteriores.
 - La conciliacion compara a la fecha de la ultima medicion; el saldo operativo
   incluye todos los movimientos registrados desde el inicio del tanque.
   Son reportes de control; no hay bloqueo automatico por existencias negativas.
+
+
+## Evolucion del modelo y escenario sintetico
+
+Se agregaron `referencia_consumo`, `historial_alerta` y `version_esquema`.
+`regla` admite habilitacion y relacion con una version anterior. `alerta` conserva
+evidencia numerica, ventana, clave de deteccion y revisiones. `carga_vehicular`
+conserva la capacidad aplicada. `transaccion.estado_despacho` separa entrega fisica
+de investigacion. Los nuevos controles impiden solapar propiedades/referencias
+y reescribir evidencias o parametros ya utilizados en alertas.
+
+Los datos son ficticios. La referencia de 40 L por 24 horas es un parametro de
+laboratorio de abastecimiento adquirido; no mide consumo real ni cita una norma.
+El catalogo puede incluir GNV, pero las referencias y la capacidad aplicada de esta
+etapa se limitan a litros. La alerta de ejemplo sigue siendo manual; no se presenta
+como resultado de un motor automatico ya desarrollado.
+
+Para futuras modificaciones crear nuevas migraciones numeradas y mantener al dia
+la instalacion nueva, los datos, pruebas, diccionario y diagramas. Consulta la guia
+de actualizacion para el procedimiento completo. La revision de 3FN y el resto de
+componentes del proyecto siguen pendientes segun su alcance.
