@@ -117,7 +117,7 @@ BEGIN
   ok(n=tx_antes,'Ninguna transaccion de prueba conservada');
   SELECT COUNT(*) INTO n FROM historial_alerta;
   ok(n=hist_antes,'Ningun historial temporal conservado');
-  DBMS_OUTPUT.PUT_LINE('TOTAL EVOLUCION: '||total||' comprobaciones correctas.');
+  DBMS_OUTPUT.PUT_LINE('TOTAL MODELO: '||total||' comprobaciones correctas.');
 EXCEPTION WHEN OTHERS THEN
   ROLLBACK;
   RAISE;

@@ -66,7 +66,7 @@ SELECT e.id_estacion, e.nombre, e.direccion FROM estacion_servicio e WHERE NOT E
 PROMPT 20. ¿Cuál es el historial de propietarios del vehículo con placa 1234ABC?
 SELECT v.placa, p.ci, p.nombres || ' ' || p.apellidos AS propietario, rr.nro_inscripcion, rr.fecha_inicio, rr.fecha_fin FROM registro_ruat rr JOIN vehiculo v ON v.id_vehiculo = rr.id_vehiculo JOIN persona p ON p.id_persona = rr.id_persona WHERE v.placa = '1234ABC' ORDER BY rr.fecha_inicio;
 
--- Pendientes de clasificar tras una migracion; no se asume despacho fisico.
+-- Operaciones cuya entrega fisica todavia debe confirmarse.
 SELECT id_transaccion,fecha_hora,estado,estado_despacho FROM transaccion WHERE estado_despacho='POR_CONFIRMAR';
 SELECT * FROM referencia_consumo;
 SELECT * FROM historial_alerta ORDER BY id_alerta,fecha_hora,id_historial;

@@ -6,39 +6,41 @@ Sistema de control y monitoreo de combustible para Taller de Base de Datos.
 - Bustamante Escobar Jhosselin Sthaicy
 - Cortez Ramirez Rogelio Jose
 
-## Si ya tienes tablas creadas
+## Base de datos y datos de ejemplo
 
-Sigue [Actualizar la base existente](documentacion/actualizar_base_existente.md).
-No vuelvas a ejecutar creacion de usuario, esquema ni datos iniciales. La migracion
-001 actualiza la version anterior de 38 tablas sin recrear su volumen.
+El modelo contiene **41 tablas** (40 de negocio y una de control de version),
+dos vistas de inventario, identificadores automaticos y restricciones de integridad.
+Consulta [Modelo de datos](documentacion/revision_modelo.md) para las responsabilidades
+de las tablas y los controles principales.
 
-## Estado y alcance
-
-La configuracion utiliza la imagen oficial completa
+La instalacion utiliza la imagen oficial
 `container-registry.oracle.com/database/free:23.26.3.0`, el contenedor
 `fuel-oracle-oficial`, el volumen `fuel-oracle-oficial-data` y el servicio Oracle
-`FREEPDB1`. El puerto publicado en Debian es `127.0.0.1:1522`.
+`FREEPDB1`. El puerto publicado es `127.0.0.1:1522`.
 
-El esquema actualizado contiene **41 tablas**, dos vistas de inventario,
-identificadores automaticos y restricciones de integridad. Los datos iniciales
-incluyen dos transacciones, una alerta manual, cinco tanques y un ejemplo de
-recepcion, merma y medicion. Son datos de demostracion: todavia no cumplen el
-volumen final de 50.000 operaciones ni generan alertas automaticamente.
+Los ejemplos incluyen dos transacciones, dos alertas, tres referencias de
+abastecimiento, cuatro eventos de historial de alertas, cinco tanques y un caso
+de recepcion, merma y medicion. `version_esquema` se completa al crear el esquema.
+Las alertas son simuladas: los ejemplos no ejecutan un motor automatico ni
+constituyen la carga masiva de 50.000 operaciones del proyecto final.
 
-Los pasos de instalacion de este README son para una **base nueva**. El esquema
-incluye la migracion 001 y por eso debe ejecutarse con el montaje `/workspace/sql`
-del contenedor. Para una base existente usa la guia de actualizacion y respalda
-antes. La migracion disponible requiere la version de 38 tablas; no convierte
-una version antigua de 35 tablas. No borrar volumenes para resolver un error.
+Estos pasos permiten que cada integrante instale la misma estructura y los mismos
+ejemplos en una **base nueva**. `01_schema.sql` crea las 41 tablas, indices, triggers
+y vistas en un solo archivo;
+`02_datos_ficticios.sql` carga los ejemplos. Los scripts estan disponibles mediante
+el montaje `/workspace/sql` del contenedor.
+Si ya tienes las tablas y datos, no repitas la creacion ni la carga inicial.
 
-## Verificacion del 23 de noviembre de 2026
+## Scripts SQL
 
-Se probaron en un contenedor temporal de la imagen oficial la instalacion nueva,
-la migracion desde 38 tablas (incluida una instalacion parcialmente terminada),
-la repeticion de la migracion y las consultas actuales. Pasaron 43 comprobaciones
-de integridad de los ejemplos y 31 de evolucion del modelo. La base existente de
-la usuaria no fue modificada. El respaldo se comprobo con un volumen desechable;
-no se ha realizado una restauracion de su base.
+| Archivo | Uso |
+|---|---|
+| `00_crear_usuario.sql` | Crear FUEL_APP una sola vez, como administrador. |
+| `01_schema.sql` | Crear las 41 tablas y sus controles en el esquema vacio. |
+| `02_datos_ficticios.sql` | Cargar los datos de ejemplo una sola vez. |
+| `03_consultas_prueba.sql` | Consultar operaciones, referencias, alertas e inventario. |
+| `04_pruebas_integridad.sql` | Verificar la estructura y los datos iniciales (49 comprobaciones). |
+| `05_pruebas_modelo.sql` | Probar los controles del modelo con datos temporales (31 comprobaciones). |
 
 ## 1 Preparar Debian
 
@@ -47,7 +49,7 @@ Todos los comandos de terminal se ejecutan desde la carpeta que contiene
 `docker-compose.yml`:
 
 ```bash
-cd "/home/sthaicy/Documentos/PROYECTO TBD-GASOLINA/Proyecto_TBD_G5"
+cd "/ruta/donde/clonaste/Proyecto_TBD_G5"
 docker --version
 docker compose version
 ```
@@ -64,8 +66,7 @@ code .env
 ```
 
 Define `ORACLE_PWD` con una clave propia y conserva `DB_PORT=1522`.
-Si viene de la imagen comunitaria, sustituye el nombre `ORACLE_PASSWORD` por
-`ORACLE_PWD`. `APP_USER` y `APP_USER_PASSWORD` no crean usuarios en esta imagen.
+`APP_USER` y `APP_USER_PASSWORD` no crean usuarios en esta imagen.
 No publiques `.env`. Cambiarlo no cambia las claves de una base ya inicializada.
 
 ## 2 Descargar y arrancar Oracle
@@ -143,12 +144,12 @@ SELECT object_name, object_type FROM user_objects WHERE status = 'INVALID';
 EXIT;
 ```
 
-Se esperan **41 tablas**, cero objetos invalidos, dos transacciones y una alerta.
+Se esperan **41 tablas**, cero objetos invalidos, dos transacciones y dos alertas.
 Si un script falla, detente: SQL*Plus sale con error. Oracle confirma el DDL de
 forma implicita, por lo que un fallo al crear objetos puede dejar un esquema
 parcial. No repetir el esquema sobre objetos existentes.
 
-## 5 Consultar y comprobar las mejoras
+## 5 Consultar y comprobar la base
 
 Abre una conexion nueva:
 
@@ -161,21 +162,22 @@ Dentro de SQL*Plus:
 ```sql
 @/workspace/sql/03_consultas_prueba.sql
 @/workspace/sql/04_pruebas_integridad.sql
+@/workspace/sql/05_pruebas_modelo.sql
 SELECT * FROM v_balance_tanque;
 SELECT * FROM v_conciliacion_tanque;
 EXIT;
 ```
 
-Las pruebas deben terminar con `TOTAL: ... comprobaciones correctas.` y sin
-errores. Comprueban valores invalidos, coherencia de combustible/precio/surtidor,
+Se esperan 49 comprobaciones correctas de integridad y 31 de controles del modelo,
+sin errores. Comprueban valores invalidos, coherencia de combustible/precio/surtidor,
 subtipos, identidades y conciliacion. Revierten sus registros de prueba. Las
 identidades consumidas dejan saltos normales; las pruebas pueden repetirse.
 
 Para el tanque 1 se esperan: inicial 1000, recibido 500, vendido 85, ajuste -2,
-saldo teorico **1413** y diferencia fisica **0**. Ambas cargas se entregaron en este ejemplo nuevo:
+saldo teorico **1413** y diferencia fisica **0**. Ambas cargas se entregaron en este ejemplo:
 `estado_despacho=DESPACHADA` descuenta existencias aunque la operacion este OBSERVADA.
-Una base migrada conserva las mediciones anteriores y marca los despachos ambiguos
-POR_CONFIRMAR; no tiene por que coincidir con el saldo del nuevo ejemplo.
+La alerta 1 queda PENDIENTE y la alerta 2 CONFIRMADA despues de dos revisiones.
+El historial se registra mediante triggers al crear y revisar las alertas.
 
 ## 6 Conexion grafica
 
@@ -199,16 +201,19 @@ SELECT COUNT(*) FROM transaccion;
 SELECT COUNT(*) FROM alerta;
 ```
 
-Deben conservarse 41, 2 y 1 en la instalacion de ejemplo. El volumen no sustituye un respaldo. No ejecutar
-`docker compose down -v`. La migracion de datos del contenedor comunitario,
-backups/restauracion, acceso Cloud y seguridad avanzada son tareas posteriores.
+Deben conservarse 41, 2 y 2 en la instalacion de ejemplo. El volumen no sustituye un respaldo. No ejecutar
+`docker compose down -v`. Para un respaldo fisico con Oracle detenido se dispone de
+`scripts/respaldar_volumen_oracle.sh`. Los archivos quedan en `backups/`, fuera
+del control de versiones. La restauracion, el acceso Cloud y la seguridad avanzada
+requieren sus procedimientos y validacion correspondientes.
 
 ## Reglas para desarrollo
 
 - `combustible.origen` indica procedencia; `DESCONOCIDO` no afirma nacionalidad.
   Es un atributo de catalogo; si la procedencia cambia por entrega se debera
   modelar por lote/recepcion. `vehiculo_combustible.origen_instalacion` indica
-  si el equipo es de fabrica o convertido. Se retiro `combustible.capacidad_lt`.
+  si el equipo es de fabrica o convertido. La capacidad pertenece al vehiculo y
+  a su instalacion de combustible.
 - Precios canonicos en Bs: `precio_bs` es obligatorio y el detalle conserva la
   tarifa y el precio exacto mediante FK compuesta. `precio_usd` es informativo;
   esta version no hace conversion monetaria automatica. Para cambiar precio,
@@ -226,29 +231,27 @@ backups/restauracion, acceso Cloud y seguridad avanzada son tareas posteriores.
   Reservar IDs explicitos inferiores a ese valor; las importaciones con IDs
   mayores requieren sincronizar la identidad. Los subtipos reutilizan el ID
   de la transaccion y las claves compuestas no generan un ID independiente.
-- Se agregaron indices que cubren prefijos de FK; su rendimiento debe medirse
+- Los indices cubren prefijos de FK; su rendimiento debe medirse
   con la carga final y los planes de ejecucion, no inferirse del numero de indices.
 - La conciliacion compara a la fecha de la ultima medicion; el saldo operativo
   incluye todos los movimientos registrados desde el inicio del tanque.
   Son reportes de control; no hay bloqueo automatico por existencias negativas.
 
 
-## Evolucion del modelo y escenario sintetico
+## Escenario simulado y desarrollo
 
-Se agregaron `referencia_consumo`, `historial_alerta` y `version_esquema`.
-`regla` admite habilitacion y relacion con una version anterior. `alerta` conserva
-evidencia numerica, ventana, clave de deteccion y revisiones. `carga_vehicular`
-conserva la capacidad aplicada. `transaccion.estado_despacho` separa entrega fisica
-de investigacion. Los nuevos controles impiden solapar propiedades/referencias
-y reescribir evidencias o parametros ya utilizados en alertas.
+`referencia_consumo` contiene parametros ficticios para un automovil particular,
+una camioneta de carga y una motocicleta. La referencia de 40 L por 24 horas del
+automovil describe abastecimiento adquirido esperado, no consumo medido del motor.
+El catalogo incluye GNV; las referencias y el control de capacidad de estos ejemplos
+se limitan a litros. No se suman litros y metros cubicos.
 
-Los datos son ficticios. La referencia de 40 L por 24 horas es un parametro de
-laboratorio de abastecimiento adquirido; no mide consumo real ni cita una norma.
-El catalogo puede incluir GNV, pero las referencias y la capacidad aplicada de esta
-etapa se limitan a litros. La alerta de ejemplo sigue siendo manual; no se presenta
-como resultado de un motor automatico ya desarrollado.
+`regla` conserva estado y versiones. `alerta` guarda valores, unidad, ventana,
+referencia y origen de la evidencia. `historial_alerta` conserva la creacion y las
+revisiones; `carga_vehicular`, la capacidad aplicada en el momento de la carga.
+El estado del despacho determina el movimiento fisico de inventario.
 
-Para futuras modificaciones crear nuevas migraciones numeradas y mantener al dia
-la instalacion nueva, los datos, pruebas, diccionario y diagramas. Consulta la guia
-de actualizacion para el procedimiento completo. La revision de 3FN y el resto de
-componentes del proyecto siguen pendientes segun su alcance.
+La base puede evolucionar durante el proyecto. Cada modificacion debe tener su
+script numerado, actualizar la instalacion nueva y conservar coherencia con los
+datos, pruebas, diccionario y diagramas. Antes de aplicarla sobre datos existentes,
+realiza un respaldo y comprueba el resultado en una copia.

@@ -577,4 +577,51 @@ INSERT INTO referencia_consumo(id_referencia,id_tipo_vehiculo,id_tipo_uso,id_com
   cilindrada_desde,cilindrada_hasta,cantidad_esperada,periodo_minutos,vigente_desde,metodologia)
 VALUES(1,2,1,1,1000,2000,40,1440,DATE '2026-01-01',
   'ESCENARIO SINTETICO: abastecimiento adquirido esperado de 40 L por 24 h para esta categoria. No es medicion de consumo del motor.');
+-- Referencias de otras categorias: escenarios independientes, sin rangos solapados.
+INSERT INTO referencia_consumo(id_referencia,id_tipo_vehiculo,id_tipo_uso,id_combustible,
+  cilindrada_desde,cilindrada_hasta,cantidad_esperada,periodo_minutos,vigente_desde,metodologia)
+VALUES(2,3,3,2,2001,3000,60,1440,DATE '2026-01-01',
+  'ESCENARIO SINTETICO: camioneta de carga, 60 L de diesel adquiridos por 24 h. Parametro de laboratorio, no consumo medido.');
+INSERT INTO referencia_consumo(id_referencia,id_tipo_vehiculo,id_tipo_uso,id_combustible,
+  cilindrada_desde,cilindrada_hasta,cantidad_esperada,periodo_minutos,vigente_desde,metodologia)
+VALUES(3,1,1,1,100,250,6,1440,DATE '2026-01-01',
+  'ESCENARIO SINTETICO: motocicleta particular, 6 L de gasolina adquiridos por 24 h. Parametro de laboratorio, no consumo medido.');
+
+-- Persona y cuenta funcional ficticias para demostrar la revision de alertas.
+-- El hash es un marcador sin credenciales utilizables; no habilita un inicio de sesion.
+INSERT INTO persona(id_persona,ci,nombres,apellidos,telefono,email)
+VALUES(3,'FICT-AUD-003','Lucia','Perez Demo',NULL,'auditor.demo@example.invalid');
+INSERT INTO usuario_sistema(id_usuario,id_persona,id_rol,id_estacion,username,password_hash,estado,fecha_creacion)
+VALUES(2,3,3,NULL,'auditor.demo','HASH_FICTICIO_NO_UTILIZABLE','ACTIVO',DATE '2026-01-01');
+
+-- Regla de laboratorio: tope diario de 60 L para un patron de referencia de 40 L.
+-- Se expresa en litros, igual que LIMITE_VOLUMEN. No hay motor automatico en esta carga.
+INSERT INTO regla(id_regla,id_tipo_regla,id_tipo_periodo,id_tipo_vehiculo,id_tipo_uso,
+  id_departamento,zona,valor_limite,tipo_limite,accion,descripcion,vigente_desde,id_usuario_crea)
+VALUES(2,1,1,2,1,1,'URBANA',60,'INDIVIDUAL','GENERAR_ALERTA',
+  'SIMULADA: limite diario de adquisicion de 60 L, equivalente a 1.5 veces la referencia ficticia de 40 L/24 h.',
+  DATE '2026-01-01',2);
+INSERT INTO regla_combustible(id_regla,id_combustible) VALUES(2,1);
+
+-- Segunda alerta simulada: las dos cargas suman 85 L dentro de la ventana de 24 h.
+INSERT INTO alerta(id_alerta,id_regla,id_transaccion,id_vehiculo,fecha,nivel,detalle,estado,
+  valor_observado,valor_umbral_aplicado,id_unidad_evaluacion,inicio_ventana,fin_ventana,
+  id_referencia,clave_deteccion,origen_evidencia)
+VALUES(2,2,2,1,TIMESTAMP '2026-11-10 17:02:00','MEDIA',
+  'SIMULADA: adquisicion de 85 L en 24 h frente al umbral ficticio de 60 L; requiere investigacion.',
+  'PENDIENTE',85,60,1,TIMESTAMP '2026-11-09 17:00:00',TIMESTAMP '2026-11-10 17:00:00',
+  1,'DEMO-PATRON-24H-TX2','SIMULADA');
+
+-- Los triggers registran CREACION y REVISION en historial_alerta.
+-- La alerta 1 permanece PENDIENTE para demostrar ambos casos en las consultas.
+UPDATE alerta SET estado='EN_REVISION',id_usuario_revisor=2,
+  fecha_revision=TIMESTAMP '2026-11-10 17:30:00',
+  observacion_revision='SIMULADA: se inicia la revision de las dos cargas y del parametro diario.'
+WHERE id_alerta=2;
+UPDATE alerta SET estado='CONFIRMADA',id_usuario_revisor=2,
+  fecha_revision=TIMESTAMP '2026-11-10 18:00:00',
+  observacion_revision='SIMULADA: se verifica la suma de 85 L y la superacion del umbral de 60 L. No implica fraude demostrado.'
+WHERE id_alerta=2;
+
+-- version_esquema se registra al instalar el esquema; no se inventan versiones de negocio.
 COMMIT;

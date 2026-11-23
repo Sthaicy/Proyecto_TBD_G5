@@ -30,6 +30,21 @@ BEGIN
   comprobar(n=0,'Restricciones habilitadas y validadas');
   SELECT COUNT(*) INTO n FROM transaccion;
   comprobar(n=2,'Dos transacciones iniciales');
+  SELECT COUNT(*) INTO n FROM referencia_consumo;
+  comprobar(n=3,'Tres referencias ficticias de abastecimiento');
+  SELECT COUNT(*) INTO n FROM version_esquema WHERE version_num=1;
+  comprobar(n=1,'Version del esquema registrada');
+  SELECT COUNT(*) INTO n FROM alerta WHERE id_alerta=1 AND estado='PENDIENTE';
+  comprobar(n=1,'Alerta de capacidad pendiente');
+  SELECT COUNT(*) INTO n FROM alerta WHERE id_alerta=2 AND estado='CONFIRMADA'
+    AND id_referencia=1 AND valor_observado=85 AND valor_umbral_aplicado=60;
+  comprobar(n=1,'Alerta revisada conserva referencia y evidencia');
+  SELECT COUNT(*) INTO n FROM historial_alerta;
+  comprobar(n=4,'Cuatro eventos de historial de los ejemplos');
+  SELECT COUNT(*) INTO n FROM historial_alerta WHERE id_alerta=2 AND tipo_evento='REVISION'
+    AND id_usuario=2 AND ((estado_anterior='PENDIENTE' AND estado_nuevo='EN_REVISION')
+      OR (estado_anterior='EN_REVISION' AND estado_nuevo='CONFIRMADA'));
+  comprobar(n=2,'Dos revisiones con usuario y transiciones esperadas');
   SELECT SUM(cantidad) INTO saldo FROM detalle_transaccion;
   comprobar(saldo=85,'85 litros en las dos operaciones de ejemplo');
   SELECT saldo_teorico INTO saldo FROM v_balance_tanque WHERE id_tanque=1;
