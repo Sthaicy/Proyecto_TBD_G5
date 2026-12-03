@@ -42,6 +42,30 @@ thead th { background: #e7eff3; font-weight: 650; }
 tbody tr:last-child td { border-bottom: 0; }
 .muted { color: #425b68; }
 #mensaje { color: #075847; font-weight: 600; }
+[hidden] { display: none !important; }
+.session { display: flex; align-items: center; gap: 1rem; }
+.session strong { font-size: 1rem; }
+.access {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  align-items: start; gap: 1.5rem; max-width: 49rem; margin: 2rem auto;
+}
+.access .card { padding: 1.4rem; }
+.access h1, .demo-accounts h2 { margin-top: 0; }
+.access form label, .access form input { width: 100%; min-width: 0; }
+.error { color: #a11e32; font-weight: 600; }
+.error:empty { display: none; }
+#cuentas { display: grid; gap: .5rem; }
+#cuentas button { text-align: left; display: grid; }
+#cuentas button:hover { background: #e7eff3; }
+#cuentas small { color: #425b68; }
+.dashboard-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-top: 1rem;
+}
+.dashboard-wide { grid-column: 1 / -1; }
+summary { cursor: pointer; color: var(--accent); font-weight: 650; margin: .8rem 0 .45rem; }
+@media (max-width: 760px) {
+  .dashboard-grid { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 540px) {
   main { width: calc(100% - 1.5rem); }
   th, td { padding: .55rem; }

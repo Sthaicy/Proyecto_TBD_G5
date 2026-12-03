@@ -1,0 +1,50 @@
+.chart {
+  padding: 1rem 1.15rem;
+  background: #fff;
+  border: 1px solid var(--line, #cfdae0);
+  border-radius: .7rem;
+}
+.chart + .chart { margin-top: .6rem; }
+.chart-empty { color: #425b68; }
+.chart-unit {
+  font-weight: 700;
+  margin: 0 0 .75rem;
+}
+.chart-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: .85rem;
+}
+.chart-label {
+  display: block;
+  margin-bottom: .35rem;
+  overflow-wrap: anywhere;
+}
+.chart-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(2rem, 12rem);
+  gap: .65rem;
+  align-items: center;
+}
+.chart-value {
+  color: #314d5a;
+  font-size: .875rem;
+  font-variant-numeric: tabular-nums;
+}
+.chart-track, .chart-fill {
+  display: block;
+  height: .6rem;
+  border-radius: 1rem;
+}
+.chart-track { background: #e7eff3; }
+.chart-fill { background: #076855; }
+.chart-pendiente { background: #9b5c13; }
+.chart-confirmada { background: #9c3d4c; }
+.chart-descartada { background: #52717f; }
+.chart-operaciones { background: #185fa6; }
+@media (max-width: 520px) {
+  .chart { padding: .85rem; }
+  .chart-row { grid-template-columns: minmax(0, 1fr) minmax(2rem, 9rem); }
+}

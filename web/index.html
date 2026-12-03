@@ -5,23 +5,38 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Control de combustible | Taller de Base de Datos</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="charts.css">
   <script defer src="demo.js"></script>
+  <script defer src="charts.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
   <header class="top">
     <div><strong>Control de combustible</strong><small>Taller de Base de Datos · Grupo 5</small></div>
-    <label>Perfil de demostración
-      <select id="perfil">
-        <option value="supervisor">Supervisor / fiscalizador</option>
-        <option value="operador">Operador de estación</option>
-        <option value="analista">Analista</option>
-        <option value="administrador">Administrador</option>
-      </select>
-    </label>
+    <div id="sesion" class="session" hidden>
+      <div><strong id="usuario-activo"></strong><small id="rol-activo"></small></div>
+      <button id="salir" type="button">Cerrar sesión</button>
+    </div>
   </header>
   <main>
-    <p class="notice">Datos de demostración. Los cambios duran mientras esta página esté abierta.</p>
+    <p class="notice">Modo demostración · Datos ficticios · Sin conexión a Oracle</p>
+    <section id="acceso" class="access" aria-labelledby="titulo-acceso">
+      <div class="card">
+        <h1 id="titulo-acceso">Iniciar sesión</h1>
+        <form id="login">
+          <label>Usuario <input name="usuario" autocomplete="username" required></label>
+          <label>Clave de demostración <input name="clave" type="password" autocomplete="current-password" required></label>
+          <p id="error-acceso" class="error" role="alert"></p>
+          <button class="primary">Ingresar</button>
+        </form>
+      </div>
+      <div class="demo-accounts">
+        <h2>Cuentas de demostración</h2>
+        <p>Elige un perfil para completar el usuario. La clave para todos es <code>demo2026</code>.</p>
+        <div id="cuentas"></div>
+      </div>
+    </section>
+    <div id="aplicacion" hidden>
     <nav aria-label="Secciones">
       <button data-panel="dashboard">Dashboard</button>
       <button data-panel="cargas">Abastecimientos</button>
@@ -29,19 +44,30 @@
     </nav>
     <p id="mensaje" role="status"></p>
     <section id="dashboard">
-      <h1>Dashboard de abastecimiento</h1>
+      <h1 id="titulo-dashboard" tabindex="-1">Dashboard de abastecimiento</h1>
       <div class="cards" id="totales"></div>
-      <h2>Alertas por tipo, nivel y estado</h2>
-      <div id="por-tipo"></div>
-      <h2>Propietarios con varios vehículos</h2>
-      <p>Volumen abastecido de cargas despachadas, separado por unidad.</p>
-      <div id="por-propietario"></div>
-      <h2>Operaciones sospechosas por regla</h2>
-      <div id="por-regla"></div>
+      <div class="dashboard-grid">
+        <article class="card">
+          <h2>Alertas por tipo, nivel y estado</h2>
+          <div id="grafica-tipo"></div>
+          <details><summary>Ver tabla</summary><div id="por-tipo"></div></details>
+        </article>
+        <article class="card">
+          <h2>Propietarios con varios vehículos</h2>
+          <p>Volumen despachado por unidad de medida.</p>
+          <div id="grafica-propietario"></div>
+          <details><summary>Ver tabla</summary><div id="por-propietario"></div></details>
+        </article>
+        <article class="card dashboard-wide">
+          <h2>Operaciones sospechosas por regla</h2>
+          <div id="grafica-regla"></div>
+          <details><summary>Ver tabla</summary><div id="por-regla"></div></details>
+        </article>
+      </div>
       <p class="muted">Seis consultas del equipo pendientes de integración.</p>
     </section>
     <section id="cargas" hidden>
-      <h1>Abastecimientos</h1>
+      <h1 tabindex="-1">Abastecimientos</h1>
       <form id="registro" class="card">
         <h2>Registrar carga vehicular</h2>
         <p>Estación Central · Gasolina especial · Despachada</p>
@@ -56,7 +82,7 @@
       <div id="lista-cargas"></div>
     </section>
     <section id="alertas" hidden>
-      <h1>Alertas de abastecimiento</h1>
+      <h1 tabindex="-1">Alertas de abastecimiento</h1>
       <label class="filter">Estado
         <select id="estado">
           <option value="">Todos</option>
@@ -76,6 +102,7 @@
         <div id="historial"></div>
       </article>
     </section>
+    </div>
   </main>
 </body>
 </html>
