@@ -1,0 +1,320 @@
+import logging
+import os
+import secrets
+import time
+from contextlib import asynccontextmanager
+from decimal import Decimal
+from pathlib import Path
+from threading import RLock
+
+import oracledb
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from . import db
+from .security import ROLES, TRANSITIONS, hash_password, verify_password
+
+log = logging.getLogger('fuel')
+sessions = {}
+attempts = {}
+lock = RLock()
+dummy_hash = hash_password(secrets.token_urlsafe(24))
+secure_cookie = os.getenv('COOKIE_SECURE', 'false').lower() == 'true'
+
+
+@asynccontextmanager
+async def lifespan(app):
+    db.connect_pool()
+    yield
+    db.pool.close(force=True)
+
+
+app = FastAPI(title='Control de combustible', lifespan=lifespan, docs_url=None, redoc_url=None)
+
+
+@app.middleware('http')
+async def request_guard(request, call_next):
+    # A cross-origin form cannot provide this custom header; no permissive CORS.
+    if request.url.path.startswith('/api/') and request.method not in ('GET', 'HEAD', 'OPTIONS'):
+        if request.headers.get('x-requested-with') != 'fuel-app':
+            return JSONResponse({'detail': 'Solicitud no autorizada.'}, status_code=403)
+        origin = request.headers.get('origin')
+        if origin:
+            from urllib.parse import urlsplit
+            if urlsplit(origin).netloc != request.headers.get('host'):
+                return JSONResponse({'detail': 'Origen no autorizado.'}, status_code=403)
+    response = await call_next(request)
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['Referrer-Policy'] = 'same-origin'
+    response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    if request.url.path.startswith('/api/'):
+        response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@app.exception_handler(oracledb.Error)
+async def oracle_error(request, exc):
+    error = exc.args[0]
+    code = getattr(error, 'code', 0)
+    log.error('Oracle error code=%s', code)  # Never log SQL/binds/passwords.
+    if code in (1, 2290, 2291, 2292, 1400, 1407) or 20000 <= code <= 20999:
+        return JSONResponse({'detail': 'Oracle rechazó la operación. Comprueba relaciones, vigencias, capacidad y valores.'}, status_code=409)
+    return JSONResponse({'detail': 'No se pudo consultar Oracle. Revisa conexión, permisos y esquema en el servidor.'}, status_code=503)
+
+
+class Login(BaseModel):
+    usuario: str = Field(min_length=1, max_length=40)
+    clave: str = Field(min_length=1, max_length=128)
+
+
+class Carga(BaseModel):
+    vehiculo: int = Field(gt=0)
+    surtidor: int = Field(gt=0)
+    precio: int = Field(gt=0)
+    cantidad: Decimal = Field(gt=0, le=Decimal('99999999.99'), max_digits=10, decimal_places=2)
+
+
+class Revision(BaseModel):
+    estado: str
+    observacion: str = Field(min_length=1, max_length=400)
+
+
+USER_SQL = '''SELECT u.id_usuario id, u.username usuario, u.id_estacion estacion,
+    r.nombre rol_bd FROM usuario_sistema u JOIN rol r ON r.id_rol=u.id_rol
+    WHERE u.id_usuario=:id AND u.estado='ACTIVO' '''
+
+
+def user(request: Request):
+    token = request.cookies.get('fuel_session', '')
+    with lock:
+        session = sessions.get(token)
+        if not session or session[1] < time.time():
+            sessions.pop(token, None)
+            raise HTTPException(401, 'Inicia sesión nuevamente.')
+    with db.connection() as conn:
+        found = db.rows(conn, USER_SQL, id=session[0])
+    if not found or found[0]['rol_bd'] not in ROLES:
+        raise HTTPException(403, 'Cuenta inactiva o rol no habilitado.')
+    account = found[0]
+    account['rol'] = ROLES[account.pop('rol_bd')]
+    if account['rol'] == 'operador' and account['estacion'] is None:
+        raise HTTPException(403, 'El operador necesita una estación asignada.')
+    return account
+
+
+def allowed(account, *roles):
+    if account['rol'] not in roles:
+        raise HTTPException(403, 'Tu rol no permite esta operación.')
+
+
+@app.get('/api/health')
+def health():
+    with db.connection() as conn:
+        db.rows(conn, 'SELECT 1 ok FROM dual')
+    return {'oracle': 'disponible'}
+
+
+@app.post('/api/login')
+def login(data: Login, request: Request, response: Response):
+    address = request.client.host
+    now = time.time()
+    with lock:
+        for key in list(attempts):
+            if attempts[key][1] <= now:
+                attempts.pop(key)
+        count, until = attempts.get(address, (0, now + 300))
+        if count >= 10:
+            raise HTTPException(429, 'Demasiados intentos. Espera cinco minutos.')
+        attempts[address] = (count + 1, until)
+    with db.connection() as conn:
+        found = db.rows(conn, '''SELECT u.id_usuario id,u.password_hash,r.nombre rol_bd
+            FROM usuario_sistema u JOIN rol r ON r.id_rol=u.id_rol
+            WHERE LOWER(u.username)=:username AND u.estado='ACTIVO' ''', username=data.usuario.strip().lower())
+    account = found[0] if len(found) == 1 else None
+    valid = verify_password(data.clave, account['password_hash'] if account else dummy_hash)
+    if not valid or not account or account['rol_bd'] not in ROLES:
+        raise HTTPException(401, 'Usuario o contraseña incorrectos.')
+    token = secrets.token_urlsafe(32)
+    with lock:
+        attempts.pop(address, None)
+        for key in list(sessions):
+            if sessions[key][1] <= now:
+                sessions.pop(key)
+        if len(sessions) >= 1000:
+            raise HTTPException(503, 'Hay demasiadas sesiones activas.')
+        sessions.pop(request.cookies.get('fuel_session'), None)
+        sessions[token] = (account['id'], now + 8 * 3600)
+    response.set_cookie('fuel_session', token, httponly=True, secure=secure_cookie,
+                        samesite='strict', max_age=8 * 3600)
+    return {'ok': True}
+
+
+@app.post('/api/logout')
+def logout(request: Request, response: Response):
+    with lock:
+        sessions.pop(request.cookies.get('fuel_session'), None)
+    response.delete_cookie('fuel_session')
+    return {'ok': True}
+
+
+@app.get('/api/me')
+def me(account=Depends(user)):
+    return account
+
+
+@app.get('/api/catalogos')
+def catalogos(account=Depends(user)):
+    with db.connection() as conn:
+        vehiculos = db.rows(conn, '''SELECT v.id_vehiculo id,v.placa,p.id_persona propietario_id,
+            p.nombres||' '||p.apellidos propietario,vc.id_combustible combustible
+            FROM vehiculo v JOIN registro_ruat rr ON rr.id_vehiculo=v.id_vehiculo
+            JOIN persona p ON p.id_persona=rr.id_persona
+            JOIN vehiculo_combustible vc ON vc.id_vehiculo=v.id_vehiculo
+            WHERE v.estado='ACTIVO' AND rr.fecha_inicio<=CURRENT_DATE
+              AND (rr.fecha_fin IS NULL OR rr.fecha_fin>CURRENT_DATE)
+            ORDER BY p.id_persona,v.placa''')
+        ofertas = db.rows(conn, '''SELECT s.id_surtidor surtidor,pc.id_precio precio,
+            s.id_combustible combustible,e.nombre estacion,s.codigo,
+            c.nombre combustible_nombre,um.simbolo unidad,tt.codigo tarifa,pc.precio_bs
+            FROM surtidor s JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
+            JOIN combustible c ON c.id_combustible=s.id_combustible
+            JOIN unidad_medida um ON um.id_unidad=c.id_unidad
+            JOIN precio_combustible pc ON pc.id_combustible=c.id_combustible
+            JOIN tipo_tarifa tt ON tt.id_tipo_tarifa=pc.id_tipo_tarifa
+            WHERE s.estado='ACTIVO' AND e.estado='ACTIVA'
+              AND pc.vigente_desde<=CURRENT_DATE AND (pc.vigente_hasta IS NULL OR pc.vigente_hasta>CURRENT_DATE)
+              AND (:station IS NULL OR s.id_estacion=:station)
+            ORDER BY e.nombre,s.codigo,tt.codigo,pc.vigente_desde DESC''',
+            station=account['estacion'] if account['rol']=='operador' else None)
+    return {'vehiculos': vehiculos, 'ofertas': ofertas}
+
+
+@app.get('/api/cargas')
+def cargas(offset: int = Query(0, ge=0), account=Depends(user)):
+    with db.connection() as conn:
+        return db.rows(conn, '''SELECT t.id_transaccion id,p.nombres||' '||p.apellidos propietario,
+            v.placa,d.cantidad,um.simbolo unidad,t.estado_despacho despacho,u.username actor,
+            t.fecha_hora fecha,e.nombre estacion
+            FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
+            JOIN vehiculo v ON v.id_vehiculo=cv.id_vehiculo JOIN persona p ON p.id_persona=t.id_persona
+            JOIN detalle_transaccion d ON d.id_transaccion=t.id_transaccion
+            JOIN combustible c ON c.id_combustible=d.id_combustible
+            JOIN unidad_medida um ON um.id_unidad=c.id_unidad
+            JOIN usuario_sistema u ON u.id_usuario=t.id_usuario
+            JOIN surtidor s ON s.id_surtidor=t.id_surtidor JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
+            WHERE (:station IS NULL OR s.id_estacion=:station)
+            ORDER BY t.fecha_hora DESC,t.id_transaccion DESC,d.id_detalle
+            OFFSET :offset ROWS FETCH NEXT 100 ROWS ONLY''', offset=offset,
+            station=account['estacion'] if account['rol']=='operador' else None)
+
+
+@app.post('/api/cargas', status_code=201)
+def registrar(data: Carga, account=Depends(user)):
+    allowed(account, 'operador', 'administrador')
+    with db.connection() as conn:
+        # The database validates the pump/fuel context again when inserting.
+        with conn.cursor() as cur:
+            cur.execute('SELECT id_estacion FROM surtidor WHERE id_surtidor=:id', id=data.surtidor)
+            station = cur.fetchone()
+            if not station or (account['rol']=='operador' and (account['estacion'] is None or station[0]!=account['estacion'])):
+                raise HTTPException(403, 'Surtidor no autorizado para tu estación.')
+            context = db.rows(conn, '''SELECT s.id_combustible combustible,pc.id_tipo_tarifa tarifa,pc.precio_bs,
+                rr.id_persona persona FROM surtidor s JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
+                JOIN precio_combustible pc ON pc.id_combustible=s.id_combustible
+                JOIN vehiculo_combustible vc ON vc.id_combustible=s.id_combustible AND vc.id_vehiculo=:vehiculo
+                JOIN vehiculo v ON v.id_vehiculo=vc.id_vehiculo
+                JOIN registro_ruat rr ON rr.id_vehiculo=v.id_vehiculo
+                WHERE s.id_surtidor=:surtidor AND pc.id_precio=:precio AND s.estado='ACTIVO'
+                AND e.estado='ACTIVA' AND v.estado='ACTIVO'
+                AND rr.fecha_inicio<=CURRENT_DATE AND (rr.fecha_fin IS NULL OR rr.fecha_fin>CURRENT_DATE)
+                AND pc.vigente_desde<=CURRENT_DATE AND (pc.vigente_hasta IS NULL OR pc.vigente_hasta>CURRENT_DATE)''',
+                vehiculo=data.vehiculo, surtidor=data.surtidor, precio=data.precio)
+            if len(context)!=1:
+                raise HTTPException(409, 'Verifica propietario vigente, vehículo, combustible y precio.')
+            ctx = context[0]
+            out = cur.var(oracledb.NUMBER)
+            cur.execute('''INSERT INTO transaccion(id_surtidor,id_persona,id_usuario,tipo_transaccion,fecha_hora,estado,estado_despacho)
+                VALUES(:surtidor,:persona,:usuario,'CARGA_VEHICULAR',LOCALTIMESTAMP,'APROBADA','DESPACHADA')
+                RETURNING id_transaccion INTO :nuevo''', surtidor=data.surtidor, persona=ctx['persona'], usuario=account['id'], nuevo=out)
+            tx = int(out.getvalue()[0])
+            cur.execute('INSERT INTO carga_vehicular(id_transaccion,id_vehiculo) VALUES(:tx,:vehiculo)', tx=tx, vehiculo=data.vehiculo)
+            cur.execute('''INSERT INTO detalle_transaccion(id_transaccion,id_combustible,id_tipo_tarifa,id_precio,cantidad,precio_unitario_bs,monto_bs)
+                VALUES(:tx,:comb,:tarifa,:precio,:cantidad,:unitario,ROUND(:cantidad*:unitario,2))''',
+                tx=tx, comb=ctx['combustible'], tarifa=ctx['tarifa'], precio=data.precio,
+                cantidad=data.cantidad, unitario=ctx['precio_bs'])
+        conn.commit()  # Deferred subtype FKs are checked here. Never commit a partial load.
+    return {'id': tx}
+
+
+@app.get('/api/alertas')
+def alertas(offset: int = Query(0, ge=0), estado: str = '', account=Depends(user)):
+    allowed(account, 'supervisor', 'analista', 'administrador')
+    if estado and estado not in TRANSITIONS:
+        raise HTTPException(422, 'Estado inválido.')
+    with db.connection() as conn:
+        return db.rows(conn, '''SELECT a.id_alerta id,a.id_transaccion operacion,a.estado,a.nivel,a.detalle evidencia,
+            r.descripcion regla,tr.codigo tipo,a.fecha,v.placa,a.origen_evidencia origen
+            FROM alerta a JOIN regla r ON r.id_regla=a.id_regla JOIN tipo_regla tr ON tr.id_tipo_regla=r.id_tipo_regla
+            LEFT JOIN vehiculo v ON v.id_vehiculo=a.id_vehiculo
+            WHERE (:estado IS NULL OR a.estado=:estado)
+            ORDER BY a.fecha DESC,a.id_alerta DESC OFFSET :offset ROWS FETCH NEXT 100 ROWS ONLY''',
+            estado=estado or None, offset=offset)
+
+
+@app.get('/api/alertas/{id}/historial')
+def historial(id: int, account=Depends(user)):
+    allowed(account, 'supervisor', 'analista', 'administrador')
+    with db.connection() as conn:
+        return db.rows(conn, '''SELECT h.fecha_hora fecha,COALESCE(u.username,h.usuario_bd) actor,
+            h.estado_nuevo estado,h.observacion nota FROM historial_alerta h
+            LEFT JOIN usuario_sistema u ON u.id_usuario=h.id_usuario WHERE h.id_alerta=:id
+            ORDER BY h.fecha_hora,h.id_historial''', id=id)
+
+
+@app.post('/api/alertas/{id}/revision')
+def revisar(id: int, data: Revision, account=Depends(user)):
+    allowed(account, 'supervisor', 'administrador')
+    if not data.observacion.strip():
+        raise HTTPException(422, 'Escribe una observación.')
+    with db.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute('SELECT estado FROM alerta WHERE id_alerta=:id FOR UPDATE', id=id)
+            old = cur.fetchone()
+            if not old:
+                raise HTTPException(404, 'Alerta no encontrada.')
+            if data.estado not in TRANSITIONS.get(old[0], []):
+                raise HTTPException(409, 'La transición no está permitida o la alerta ya fue revisada.')
+            cur.execute('''UPDATE alerta SET estado=:estado,id_usuario_revisor=:usuario,
+                fecha_revision=LOCALTIMESTAMP,observacion_revision=:nota WHERE id_alerta=:id''',
+                estado=data.estado, usuario=account['id'], nota=data.observacion.strip(), id=id)
+        conn.commit()
+    return {'ok': True}
+
+
+@app.get('/api/dashboard')
+def dashboard(account=Depends(user)):
+    allowed(account, 'supervisor', 'analista', 'administrador')
+    with db.connection() as conn:
+        totals = db.rows(conn, '''SELECT (SELECT COUNT(*) FROM transaccion WHERE tipo_transaccion='CARGA_VEHICULAR') cargas,
+            (SELECT COUNT(*) FROM alerta WHERE estado='PENDIENTE') pendientes,
+            (SELECT COUNT(DISTINCT id_transaccion) FROM alerta) operaciones FROM dual''')[0]
+        tipos = db.rows(conn, '''SELECT tr.codigo tipo,a.nivel,a.estado,COUNT(*) total FROM alerta a
+            JOIN regla r ON r.id_regla=a.id_regla JOIN tipo_regla tr ON tr.id_tipo_regla=r.id_tipo_regla
+            GROUP BY tr.codigo,a.nivel,a.estado ORDER BY tr.codigo,a.nivel,a.estado''')
+        reglas = db.rows(conn, '''SELECT r.id_regla,r.descripcion nombre,COUNT(*) total,COUNT(DISTINCT a.id_transaccion) operaciones
+            FROM alerta a JOIN regla r ON r.id_regla=a.id_regla GROUP BY r.id_regla,r.descripcion ORDER BY r.id_regla''')
+        propietarios = db.rows(conn, '''SELECT p.id_persona,p.nombres||' '||p.apellidos nombre,
+            COUNT(DISTINCT cv.id_vehiculo) vehiculos,SUM(d.cantidad) volumen,um.simbolo unidad
+            FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
+            JOIN persona p ON p.id_persona=t.id_persona JOIN detalle_transaccion d ON d.id_transaccion=t.id_transaccion
+            JOIN combustible c ON c.id_combustible=d.id_combustible JOIN unidad_medida um ON um.id_unidad=c.id_unidad
+            WHERE t.estado_despacho='DESPACHADA'
+            GROUP BY p.id_persona,p.nombres,p.apellidos,um.simbolo HAVING COUNT(DISTINCT cv.id_vehiculo)>1
+            ORDER BY um.simbolo,SUM(d.cantidad) DESC FETCH FIRST 100 ROWS ONLY''')
+    return {'totales': totals, 'tipos': [[r['tipo'],r['nivel'],r['estado'],r['total']] for r in tipos],
+        'reglas': [[r['nombre'] or str(r['id_regla']),r['total'],r['operaciones']] for r in reglas],
+        'propietarios': [[r['nombre'],r['vehiculos'],r['volumen'],r['unidad']] for r in propietarios]}
+
+
+app.mount('/', StaticFiles(directory=Path(__file__).resolve().parent.parent/'frontend', html=True), name='frontend')

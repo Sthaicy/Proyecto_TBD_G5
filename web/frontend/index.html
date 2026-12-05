@@ -6,7 +6,6 @@
   <title>Control de combustible | Taller de Base de Datos</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="charts.css">
-  <script defer src="demo.js"></script>
   <script defer src="charts.js"></script>
   <script defer src="app.js"></script>
 </head>
@@ -19,21 +18,16 @@
     </div>
   </header>
   <main>
-    <p class="notice">Modo demostración · Datos ficticios · Sin conexión a Oracle</p>
+    <p class="notice">Oracle · Datos del servidor</p>
     <section id="acceso" class="access" aria-labelledby="titulo-acceso">
       <div class="card">
         <h1 id="titulo-acceso">Iniciar sesión</h1>
         <form id="login">
           <label>Usuario <input name="usuario" autocomplete="username" required></label>
-          <label>Clave de demostración <input name="clave" type="password" autocomplete="current-password" required></label>
+          <label>Contraseña <input name="clave" type="password" autocomplete="current-password" required></label>
           <p id="error-acceso" class="error" role="alert"></p>
           <button class="primary">Ingresar</button>
         </form>
-      </div>
-      <div class="demo-accounts">
-        <h2>Cuentas de demostración</h2>
-        <p>Elige un perfil para completar el usuario. La clave para todos es <code>demo2026</code>.</p>
-        <div id="cuentas"></div>
       </div>
     </section>
     <div id="aplicacion" hidden>
@@ -42,7 +36,7 @@
       <button data-panel="cargas">Abastecimientos</button>
       <button data-panel="alertas">Alertas</button>
     </nav>
-    <p id="mensaje" role="status"></p>
+    <p id="mensaje" role="status"></p><button id="recargar" type="button">Actualizar datos</button>
     <section id="dashboard">
       <h1 id="titulo-dashboard" tabindex="-1">Dashboard de abastecimiento</h1>
       <div class="cards" id="totales"></div>
@@ -53,8 +47,8 @@
           <details><summary>Ver tabla</summary><div id="por-tipo"></div></details>
         </article>
         <article class="card">
-          <h2>Propietarios con varios vehículos</h2>
-          <p>Volumen despachado por unidad de medida.</p>
+          <h2>Compradores que abastecieron varios vehículos</h2>
+          <p>Volumen despachado por comprador y unidad de medida. Hasta 100 resultados.</p>
           <div id="grafica-propietario"></div>
           <details><summary>Ver tabla</summary><div id="por-propietario"></div></details>
         </article>
@@ -70,31 +64,32 @@
       <h1 tabindex="-1">Abastecimientos</h1>
       <form id="registro" class="card">
         <h2>Registrar carga vehicular</h2>
-        <p>Estación Central · Gasolina especial · Despachada</p>
+        <p>La operación se guarda como despachada. Selecciona un surtidor compatible con el vehículo.</p>
         <div class="fields">
           <label>Propietario <select name="propietario" id="propietario" required></select></label>
           <label>Vehículo <select name="vehiculo" id="vehiculo" required></select></label>
-          <label>Cantidad en litros <input name="cantidad" type="number" min="0.01" step="0.01" required></label>
+          <label>Surtidor y tarifa <select name="oferta" id="oferta" required></select></label>
+          <label>Cantidad (unidad del combustible) <input name="cantidad" type="number" min="0.01" step="0.01" required></label>
         </div>
         <button class="primary">Registrar carga</button>
       </form>
       <label class="filter">Buscar por ID <input id="buscar" inputmode="numeric" placeholder="Ej. 1001"></label>
-      <div id="lista-cargas"></div>
+      <div id="lista-cargas"></div><button id="anterior" type="button">Anterior</button> <span id="pagina"></span> <button id="siguiente" type="button">Siguiente</button>
     </section>
     <section id="alertas" hidden>
       <h1 tabindex="-1">Alertas de abastecimiento</h1>
       <label class="filter">Estado
         <select id="estado">
           <option value="">Todos</option>
-          <option>PENDIENTE</option><option>CONFIRMADA</option><option>DESCARTADA</option>
+          <option>PENDIENTE</option><option>EN_REVISION</option><option>CONFIRMADA</option><option>DESCARTADA</option><option>ATENDIDA</option>
         </select>
       </label>
-      <div id="lista-alertas"></div>
+      <div id="lista-alertas"></div><button id="alertas-mas" type="button">Cargar más alertas</button>
       <article id="detalle" class="card" hidden>
         <h2 id="titulo-alerta"></h2>
         <p id="evidencia"></p>
         <form id="revision">
-          <label>Decisión <select name="decision"><option>CONFIRMADA</option><option>DESCARTADA</option></select></label>
+          <label>Decisión <select name="decision" id="decision"></select></label>
           <label>Observación <textarea name="observacion" required maxlength="400" rows="3"></textarea></label>
           <button class="primary">Guardar revisión</button>
         </form>

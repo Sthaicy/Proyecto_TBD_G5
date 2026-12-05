@@ -17,3 +17,13 @@ Thumbs.db
 
 # Respaldos completos de Oracle y comprobantes locales
 backups/
+
+# Backend runtime and private access keys
+.venv/
+__pycache__/
+*.pyc
+.env.*
+!.env.example
+*.pem
+*.key
+.pytest_cache/

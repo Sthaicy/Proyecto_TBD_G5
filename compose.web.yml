@@ -1,0 +1,21 @@
+# Se combina con docker-compose.yml existente; no cambia ni recrea los datos Oracle.
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: web/backend/Dockerfile
+    restart: unless-stopped
+    environment:
+      DB_USER: ${DB_USER:-FUEL_WEB}
+      DB_PASSWORD: ${DB_PASSWORD:?Configura DB_PASSWORD en .env}
+      DB_SCHEMA: ${DB_SCHEMA:-FUEL_APP}
+      DB_DSN: ${DB_DSN:-oracle:1521/FREEPDB1}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=20)"]
+      interval: 30s
+      timeout: 25s
+      retries: 3
+      start_period: 30s

@@ -1,0 +1,45 @@
+"""Desde la raíz: python -m web.run [serve|check|password USUARIO]."""
+import argparse
+import os
+import sys
+from .backend import config
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Aplicación local con Oracle remoto por SSH')
+    parser.add_argument('action', nargs='?', choices=['serve', 'check', 'password'], default='serve')
+    parser.add_argument('username', nargs='?')
+    args = parser.parse_args()
+    if args.action == 'serve':
+        import uvicorn
+        uvicorn.run('web.backend.main:app', host='127.0.0.1',
+                    port=int(os.getenv('WEB_PORT', '8000')), workers=1)
+    elif args.action == 'check':
+        from .backend import db
+        try:
+            db.connect_pool()
+            with db.connection() as conn:
+                row = db.rows(conn, "SELECT SYS_CONTEXT('USERENV','SERVER_HOST') servidor, SYS_CONTEXT('USERENV','CON_NAME') pdb FROM dual")[0]
+                # Confirma acceso al esquema, no solo al listener.
+                db.rows(conn, 'SELECT id_usuario FROM usuario_sistema WHERE 1=0')
+                db.rows(conn, 'SELECT id_transaccion FROM transaccion WHERE 1=0')
+                db.rows(conn, 'SELECT id_alerta FROM alerta WHERE 1=0')
+                print(f"Conexión correcta. Servidor Oracle: {row['servidor']}; PDB: {row['pdb']}; esquema accesible.")
+        except Exception as exc:
+            error = exc.args[0] if exc.args else None
+            code = getattr(error, 'full_code', None)
+            print(f"No se pudo validar Oracle ({code or type(exc).__name__}). Revisa el túnel, web/.env, permisos y las tablas.", file=sys.stderr)
+            raise SystemExit(1)
+        finally:
+            if db.pool is not None:
+                db.pool.close(force=True)
+    else:
+        if not args.username:
+            parser.error('Indica el username existente: password usuario')
+        from .backend.manage_password import main as set_password
+        sys.argv = ['manage_password', args.username]
+        set_password()
+
+
+if __name__ == '__main__':
+    main()

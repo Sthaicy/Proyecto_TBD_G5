@@ -255,3 +255,169 @@ La base puede evolucionar durante el proyecto. Cada modificacion debe tener su
 script numerado, actualizar la instalacion nueva y conservar coherencia con los
 datos, pruebas, diccionario y diagramas. Antes de aplicarla sobre datos existentes,
 realiza un respaldo y comprueba el resultado en una copia.
+
+## Aplicación local conectada a Oracle de Azure
+
+La aplicación se ejecuta en tu computadora. Oracle permanece en Azure. No necesitas
+Docker local ni desplegar la interfaz en Azure para este modo.
+
+```text
+Navegador localhost:8000 → backend local → túnel SSH localhost:1523
+                                         → VM localhost:1522 → Oracle:1521/FREEPDB1
+```
+
+```text
+web/
+├── frontend/       Pantallas, estilos, gráficos y llamadas a /api
+├── backend/        API, conexión Oracle, autenticación y pruebas
+├── .env.example    Modelo de configuración local sin secretos
+└── run.py          Arranque, comprobación de conexión y contraseñas web
+```
+
+El backend sirve el frontend en el mismo origen. No abras index.html directamente
+ni uses Live Server: entra a la dirección que entrega el backend. Las credenciales
+Oracle nunca se envían al navegador. Se retiraron los datos y el login simulados.
+
+### 1. Preparar tu computadora Debian
+
+Desde la raíz de este repositorio, en la terminal local:
+
+```bash
+sudo apt update
+sudo apt install -y python3-venv
+python3 -m venv .venv
+.venv/bin/python -m pip install -r web/backend/requirements.txt
+cp -n web/.env.example web/.env
+chmod 600 web/.env
+```
+
+No reemplaces el `.env` de la raíz: se reserva para Docker/Oracle. La aplicación
+local lee `web/.env`; las variables exportadas en la terminal tienen prioridad.
+
+### 2. Abrir el túnel desde tu computadora
+
+En otra terminal local, reemplaza IP_PUBLICA_AZURE y la ruta de la clave si difieren:
+
+```bash
+ssh -i ~/Descargas/key-tbd-g5.pem -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -L 127.0.0.1:1523:127.0.0.1:1522 sthaicy@IP_PUBLICA_AZURE
+```
+
+Déjala abierta. La VM y el contenedor Oracle deben estar encendidos. El túnel no
+muestra un prompt; Ctrl+C lo cierra. No hace falta abrir 1521/1522 en el NSG.
+Si SSH falla, revisa IP pública de la VM, clave y la regla de acceso al puerto 22.
+Si aparece "Address already in use", ya hay algo escuchando en 1523: utiliza un
+puerto local libre y cambia DB_DSN en consecuencia.
+
+### 3. Cuenta técnica Oracle y configuración
+
+Es preferible usar FUEL_WEB (permisos limitados) y no SYS/SYSTEM/FUEL_APP para la
+aplicación. Si ya creaste FUEL_WEB, no repitas CREATE USER.
+Si todavía no existe, copia el script desde tu computadora:
+
+```bash
+scp -i ~/Descargas/key-tbd-g5.pem sql/06_usuario_web.sql sthaicy@IP_PUBLICA_AZURE:~/Proyecto_TBD_G5/sql/
+```
+
+En una sesión SSH de la VM, desde `~/Proyecto_TBD_G5`, ejecuta una sola vez:
+
+```bash
+sudo docker compose exec oracle sqlplus -L / as sysdba @/workspace/sql/06_usuario_web.sql
+```
+
+El script pide una clave propia para FUEL_WEB y concede los permisos necesarios
+sobre las tablas existentes. No crea, elimina ni vuelve a poblar el esquema.
+Si el usuario ya existe, el administrador debe revisar los permisos en vez de
+borrarlo. No vuelvas a ejecutar los scripts 01/02 sobre tu base existente.
+
+En tu computadora, abre `web/.env`:
+
+```bash
+nano web/.env
+```
+
+```dotenv
+DB_USER=FUEL_WEB
+DB_PASSWORD=REEMPLAZA_CON_LA_CLAVE_ORACLE_DE_FUEL_WEB
+DB_SCHEMA=FUEL_APP
+DB_DSN=127.0.0.1:1523/FREEPDB1
+WEB_PORT=8000
+COOKIE_SECURE=false
+```
+
+La contraseña técnica solo se guarda en tu computadora, fuera de Git. No la envíes
+por chat. DB_PASSWORD no es la contraseña del usuario que inicia sesión en la web.
+COOKIE_SECURE=false permite localhost HTTP; una publicación pública requiere HTTPS
+con COOKIE_SECURE=true. No uses `oracle:1521` en modo local: ese host solo existe
+dentro de la red Docker de la VM.
+
+### 4. Comprobar y arrancar (terminal local, raíz del proyecto)
+
+```bash
+.venv/bin/python -m web.run check
+.venv/bin/python -m web.run
+```
+
+El primer comando comprueba el servidor/PDB y acceso a las tablas de usuarios,
+transacciones y alertas sin escribir registros. El segundo inicia el servidor.
+Abre `http://127.0.0.1:8000` y deja las dos terminales abiertas: túnel y aplicación.
+Ctrl+C en la terminal del backend lo detiene sin apagar Oracle.
+
+También puedes comprobar `http://127.0.0.1:8000/api/health`. Si la conexión falla,
+no se sustituyen los datos por ejemplos: revisa túnel, credenciales y permisos.
+Los cambios en web/.env requieren reiniciar el backend.
+
+### 5. Usuarios para iniciar sesión
+
+Las cuentas deben existir en usuario_sistema, vinculadas con personas y roles.
+Los hashes ficticios de los ejemplos no sirven para iniciar sesión. Con el túnel
+abierto, asigna una contraseña a un usuario existente desde tu terminal local:
+
+```bash
+.venv/bin/python -m web.run password operador.cbba
+.venv/bin/python -m web.run password auditor.demo
+```
+
+Esos nombres solo existen si cargaste los ejemplos. Puedes indicar cualquier otro
+username activo que hayan cargado tus scripts. El comando solicita la contraseña
+Oracle del propietario FUEL_APP y luego la nueva contraseña web (12-128 caracteres),
+sin mostrarlas. Modifica únicamente el hash del usuario indicado. No crea usuarios,
+personas ni roles. Si aún no hay datos, espera la carga de esos registros para
+iniciar sesión; no repitas 02 sobre datos existentes.
+
+### Funciones y límites actuales
+
+- Login real con scrypt, cookies HttpOnly, caducidad de 8 horas, control de intentos
+  y permisos revisados en servidor. Las sesiones se pierden al reiniciar; usar
+  una instancia/un worker como está configurado.
+- ADMINISTRADOR accede a todos los paneles; OPERADOR_ESTACION registra y consulta
+  cargas de su estación; AUDITOR/SUPERVISOR revisa alertas; ANALISTA solo consulta.
+  Los operadores requieren id_estacion asignado.
+- Cargas guardadas con precio vigente y usuario del servidor. Transacción, subtipo
+  y detalle comparten un único COMMIT; si falla, se revierte la operación completa.
+- Listas de cargas y alertas con páginas de 100 filas; la búsqueda por ID de cargas
+  filtra la página visible. Actualizar datos vuelve a leer Oracle y catálogos vigentes.
+- Historial y revisión de alertas existentes respetando transiciones del esquema.
+- Tres indicadores agregados en Oracle. El ranking por comprador/unidad muestra
+  hasta 100 filas y cuenta vehículos abastecidos, no todos los de su propiedad.
+- Pendientes: motor automático de nuevas alertas, CRUD de usuarios/propietarios/
+  vehículos, seis indicadores más y auditoría general. No hay bloqueo por stock negativo.
+- Los datos que registres desde localhost se guardan en la base REAL de Azure.
+
+### Pruebas
+
+```bash
+.venv/bin/python -m pip install httpx pytest
+.venv/bin/python -m pytest web/backend/tests -q
+```
+
+Las pruebas de contrato usan Oracle simulado. No reemplazan la comprobación real
+con la base, triggers y permisos restringidos. No se requieren credenciales para ellas.
+
+### Despliegue opcional posterior en la VM
+
+`compose.web.yml` y `web/backend/Dockerfile` se conservan para un despliegue futuro.
+No son necesarios para ejecutar localmente. Combinado con el Compose raíz, el
+backend utiliza DB_DSN=oracle:1521/FREEPDB1 y las variables del `.env` raíz de la VM.
+Su entrada es `web.backend.main:app`; el comando de contraseñas dentro del contenedor
+es `python -m web.backend.manage_password USERNAME`. Configura HTTPS antes de abrir
+la aplicación a Internet. Los puertos de Oracle permanecen restringidos.
