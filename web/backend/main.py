@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from decimal import Decimal
 from pathlib import Path
 from threading import RLock
+from typing import Annotated, Literal
 
 import oracledb
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
@@ -163,6 +164,43 @@ def me(account=Depends(user)):
     return account
 
 
+DIRECTORIO_SQL = {
+    'usuarios': '''SELECT u.username usuario, p.nombres||' '||p.apellidos nombre,
+            r.nombre rol, u.estado, e.nombre estacion
+        FROM usuario_sistema u
+        JOIN persona p ON p.id_persona=u.id_persona
+        JOIN rol r ON r.id_rol=u.id_rol
+        LEFT JOIN estacion_servicio e ON e.id_estacion=u.id_estacion
+        ORDER BY LOWER(u.username), u.id_usuario
+        OFFSET :offset ROWS FETCH NEXT 100 ROWS ONLY''',
+    'propietarios': '''SELECT p.nombres||' '||p.apellidos nombre,
+            COUNT(DISTINCT rr.id_vehiculo) vehiculos
+        FROM registro_ruat rr
+        JOIN persona p ON p.id_persona=rr.id_persona
+        JOIN vehiculo v ON v.id_vehiculo=rr.id_vehiculo
+        WHERE v.estado='ACTIVO' AND rr.fecha_inicio<=CURRENT_DATE
+            AND (rr.fecha_fin IS NULL OR rr.fecha_fin>CURRENT_DATE)
+        GROUP BY p.id_persona, p.nombres, p.apellidos
+        ORDER BY LOWER(p.apellidos), LOWER(p.nombres), p.id_persona
+        OFFSET :offset ROWS FETCH NEXT 100 ROWS ONLY''',
+    'vehiculos': '''SELECT v.placa, p.nombres||' '||p.apellidos propietario, v.estado
+        FROM vehiculo v
+        LEFT JOIN registro_ruat rr ON rr.id_vehiculo=v.id_vehiculo
+            AND rr.fecha_inicio<=CURRENT_DATE AND (rr.fecha_fin IS NULL OR rr.fecha_fin>CURRENT_DATE)
+        LEFT JOIN persona p ON p.id_persona=rr.id_persona
+        ORDER BY v.placa, v.id_vehiculo, rr.id_registro_ruat
+        OFFSET :offset ROWS FETCH NEXT 100 ROWS ONLY''',
+}
+
+
+@app.get('/api/directorio/{recurso}')
+def directorio(recurso: Literal['usuarios', 'propietarios', 'vehiculos'],
+              offset: int = Query(0, ge=0), account=Depends(user)):
+    allowed(account, 'administrador')
+    with db.connection() as conn:
+        return db.rows(conn, DIRECTORIO_SQL[recurso], offset=offset)
+
+
 @app.get('/api/catalogos')
 def catalogos(account=Depends(user)):
     with db.connection() as conn:
@@ -190,23 +228,65 @@ def catalogos(account=Depends(user)):
     return {'vehiculos': vehiculos, 'ofertas': ofertas}
 
 
+CAMPOS_BUSQUEDA_CARGAS = {
+    'placa': ('v.placa',),
+    'propietario': ("p.nombres||' '||p.apellidos",),
+    'estacion': ('e.nombre',),
+    'trabajador': ("trabajador.nombres||' '||trabajador.apellidos", 'u.username'),
+}
+
+
 @app.get('/api/cargas')
-def cargas(offset: int = Query(0, ge=0), account=Depends(user)):
+def cargas(
+    offset: Annotated[int, Query(ge=0)] = 0,
+    account=Depends(user),
+    q: Annotated[str, Query(max_length=120)] = '',
+    campo: Literal['todos', 'placa', 'propietario', 'estacion', 'trabajador'] = 'todos',
+):
+    filtros = []
+    parametros = {'offset': offset}
+    if account['rol'] == 'operador':
+        filtros.append('s.id_estacion=:station')
+        parametros['station'] = account['estacion']
+
+    termino = q.strip()
+    if termino:
+        columnas = CAMPOS_BUSQUEDA_CARGAS[campo] if campo != 'todos' else (
+            columna for grupo in CAMPOS_BUSQUEDA_CARGAS.values() for columna in grupo
+        )
+        coincidencias = []
+        for columna in columnas:
+            if columna == 'v.placa':
+                coincidencias.append(
+                    "INSTR(REPLACE(REPLACE(UPPER(v.placa), '-', ''), ' ', ''), "
+                    "REPLACE(REPLACE(UPPER(:q), '-', ''), ' ', '')) > 0"
+                )
+            else:
+                coincidencias.append(
+                    f"INSTR(TRANSLATE(UPPER({columna}), 'ÁÉÍÓÚÜÑ', 'AEIOUUN'), "
+                    "TRANSLATE(UPPER(:q), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')) > 0"
+                )
+        if campo == 'todos' and termino.isascii() and termino.isdecimal():
+            coincidencias.append('TO_CHAR(t.id_transaccion)=:q')
+        filtros.append('(' + ' OR '.join(coincidencias) + ')')
+        parametros['q'] = termino
+
+    donde = 'WHERE ' + ' AND '.join(filtros) if filtros else ''
     with db.connection() as conn:
-        return db.rows(conn, '''SELECT t.id_transaccion id,p.nombres||' '||p.apellidos propietario,
+        return db.rows(conn, f'''SELECT t.id_transaccion id,p.nombres||' '||p.apellidos propietario,
             v.placa,d.cantidad,um.simbolo unidad,t.estado_despacho despacho,u.username actor,
-            t.fecha_hora fecha,e.nombre estacion
+            t.fecha_hora fecha,e.nombre estacion,trabajador.nombres||' '||trabajador.apellidos trabajador
             FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
             JOIN vehiculo v ON v.id_vehiculo=cv.id_vehiculo JOIN persona p ON p.id_persona=t.id_persona
             JOIN detalle_transaccion d ON d.id_transaccion=t.id_transaccion
             JOIN combustible c ON c.id_combustible=d.id_combustible
             JOIN unidad_medida um ON um.id_unidad=c.id_unidad
             JOIN usuario_sistema u ON u.id_usuario=t.id_usuario
+            JOIN persona trabajador ON trabajador.id_persona=u.id_persona
             JOIN surtidor s ON s.id_surtidor=t.id_surtidor JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
-            WHERE (:station IS NULL OR s.id_estacion=:station)
+            {donde}
             ORDER BY t.fecha_hora DESC,t.id_transaccion DESC,d.id_detalle
-            OFFSET :offset ROWS FETCH NEXT 100 ROWS ONLY''', offset=offset,
-            station=account['estacion'] if account['rol']=='operador' else None)
+            OFFSET :offset ROWS FETCH NEXT 100 ROWS ONLY''', **parametros)
 
 
 @app.post('/api/cargas', status_code=201)
@@ -304,14 +384,26 @@ def dashboard(account=Depends(user)):
             GROUP BY tr.codigo,a.nivel,a.estado ORDER BY tr.codigo,a.nivel,a.estado''')
         reglas = db.rows(conn, '''SELECT r.id_regla,r.descripcion nombre,COUNT(*) total,COUNT(DISTINCT a.id_transaccion) operaciones
             FROM alerta a JOIN regla r ON r.id_regla=a.id_regla GROUP BY r.id_regla,r.descripcion ORDER BY r.id_regla''')
-        propietarios = db.rows(conn, '''SELECT p.id_persona,p.nombres||' '||p.apellidos nombre,
-            COUNT(DISTINCT cv.id_vehiculo) vehiculos,SUM(d.cantidad) volumen,um.simbolo unidad
+        propietarios = db.rows(conn, '''WITH volumenes AS (
+            SELECT p.id_persona,p.nombres||' '||p.apellidos nombre,
+                COUNT(DISTINCT cv.id_vehiculo) vehiculos,SUM(d.cantidad) volumen,um.simbolo unidad
             FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
             JOIN persona p ON p.id_persona=t.id_persona JOIN detalle_transaccion d ON d.id_transaccion=t.id_transaccion
             JOIN combustible c ON c.id_combustible=d.id_combustible JOIN unidad_medida um ON um.id_unidad=c.id_unidad
             WHERE t.estado_despacho='DESPACHADA'
+              AND EXISTS (
+                  SELECT 1 FROM registro_ruat rr
+                  WHERE rr.id_vehiculo=cv.id_vehiculo AND rr.id_persona=t.id_persona
+                    AND rr.fecha_inicio<=t.fecha_hora AND (rr.fecha_fin IS NULL OR rr.fecha_fin>t.fecha_hora)
+              )
             GROUP BY p.id_persona,p.nombres,p.apellidos,um.simbolo HAVING COUNT(DISTINCT cv.id_vehiculo)>1
-            ORDER BY um.simbolo,SUM(d.cantidad) DESC FETCH FIRST 100 ROWS ONLY''')
+        ), ordenados AS (
+            SELECT nombre,vehiculos,volumen,unidad,
+                ROW_NUMBER() OVER (PARTITION BY unidad ORDER BY volumen DESC,id_persona) posicion
+            FROM volumenes
+        )
+        SELECT nombre,vehiculos,volumen,unidad FROM ordenados
+        WHERE posicion<=100 ORDER BY unidad,posicion''')
     return {'totales': totals, 'tipos': [[r['tipo'],r['nivel'],r['estado'],r['total']] for r in tipos],
         'reglas': [[r['nombre'] or str(r['id_regla']),r['total'],r['operaciones']] for r in reglas],
         'propietarios': [[r['nombre'],r['vehiculos'],r['volumen'],r['unidad']] for r in propietarios]}

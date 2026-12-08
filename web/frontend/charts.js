@@ -2,8 +2,17 @@ function renderizarGraficas({ tipos, propietarios, reglas }) {
   const numero = new Intl.NumberFormat('es-BO', { maximumFractionDigits: 2 });
   const coloresEstado = {
     PENDIENTE: 'chart-pendiente',
+    EN_REVISION: 'chart-revision',
     CONFIRMADA: 'chart-confirmada',
     DESCARTADA: 'chart-descartada',
+    ATENDIDA: 'chart-atendida',
+  };
+  const estados = {
+    PENDIENTE: ['Pendiente', 'var(--estado-pendiente)'],
+    EN_REVISION: ['En revisión', 'var(--estado-revision)'],
+    CONFIRMADA: ['Confirmada', 'var(--estado-confirmada)'],
+    DESCARTADA: ['Descartada', 'var(--estado-descartada)'],
+    ATENDIDA: ['Atendida', 'var(--estado-atendida)'],
   };
 
   function dibujar(id, grupos) {
@@ -61,9 +70,46 @@ function renderizarGraficas({ tipos, propietarios, reglas }) {
   }
 
   const alertas = tipos.map(([tipo, nivel, estado, total]) => ({
-    etiqueta: `${tipo} · ${nivel} · ${estado}`,
+    etiqueta: `${tipo} · ${nivel} · ${estados[estado]?.[0] ?? estado}`,
     series: [{ valor: total, color: coloresEstado[estado] ?? '' }],
   }));
+  const totalesEstado = new Map();
+  for (const [, , estado, total] of tipos) {
+    totalesEstado.set(estado, (totalesEstado.get(estado) ?? 0) + Number(total));
+  }
+  const resumen = document.getElementById('grafica-estados');
+  resumen.replaceChildren();
+  const totalAlertas = [...totalesEstado.values()].reduce((a, b) => a + b, 0);
+  if (totalAlertas > 0) {
+    const anillo = document.createElement('div');
+    anillo.className = 'chart-donut';
+    anillo.setAttribute('aria-hidden', 'true');
+    const centro = document.createElement('strong');
+    centro.textContent = numero.format(totalAlertas);
+    anillo.append(centro);
+    const leyenda = document.createElement('ul');
+    leyenda.className = 'chart-legend';
+    leyenda.setAttribute('aria-label', `Distribución de ${numero.format(totalAlertas)} alertas por estado`);
+    let acumulado = 0;
+    const segmentos = [];
+    for (const [estado, total] of totalesEstado) {
+      const [etiqueta, color] = estados[estado] ?? [estado, 'var(--estado-descartada)'];
+      const inicio = acumulado / totalAlertas * 100;
+      acumulado += total;
+      segmentos.push(`${color} ${inicio}% ${acumulado / totalAlertas * 100}%`);
+      const fila = document.createElement('li');
+      const muestra = document.createElement('span');
+      muestra.className = 'chart-swatch';
+      muestra.style.backgroundColor = color;
+      muestra.setAttribute('aria-hidden', 'true');
+      const valor = document.createElement('strong');
+      valor.textContent = numero.format(total);
+      fila.append(muestra, etiqueta, valor);
+      leyenda.append(fila);
+    }
+    anillo.style.background = `conic-gradient(${segmentos.join(', ')})`;
+    resumen.append(anillo, leyenda);
+  }
   dibujar('grafica-tipo', alertas.length ? [{ unidad: '', filas: alertas }] : []);
 
   const porUnidad = new Map();
@@ -76,15 +122,15 @@ function renderizarGraficas({ tipos, propietarios, reglas }) {
     porUnidad.set(unidad, filas);
   }
   dibujar('grafica-propietario', [...porUnidad].map(([unidad, filas]) => ({
-    titulo: `Volumen despachado en ${unidad}`,
+    titulo: `Mayores volúmenes en ${unidad}`,
     unidad,
-    filas,
+    filas: filas.slice(0, 6),
   })));
 
   const operaciones = reglas.map(([nombre, alertas, distintas]) => ({
     etiqueta: nombre,
     series: [
-      { leyenda: 'Alertas', valor: alertas, color: 'chart-pendiente' },
+      { leyenda: 'Alertas', valor: alertas, color: '' },
       { leyenda: 'Operaciones distintas', valor: distintas, color: 'chart-operaciones' },
     ],
   }));

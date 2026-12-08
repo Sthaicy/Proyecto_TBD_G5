@@ -3,101 +3,186 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Control de combustible | Taller de Base de Datos</title>
+  <title>Control de combustible</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="charts.css">
   <script defer src="charts.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
-  <header class="top">
-    <div><strong>Control de combustible</strong><small>Taller de Base de Datos · Grupo 5</small></div>
-    <div id="sesion" class="session" hidden>
-      <div><strong id="usuario-activo"></strong><small id="rol-activo"></small></div>
-      <button id="salir" type="button">Cerrar sesión</button>
+  <main id="acceso" class="access">
+    <div class="access-brand">
+      <div class="brand-mark" aria-hidden="true"></div>
+      <h1>Control de<br>combustible</h1>
+      <p>Registro de abastecimientos, seguimiento de alertas e indicadores de operación.</p>
     </div>
-  </header>
-  <main>
-    <p class="notice">Oracle · Datos del servidor</p>
-    <section id="acceso" class="access" aria-labelledby="titulo-acceso">
-      <div class="card">
-        <h1 id="titulo-acceso">Iniciar sesión</h1>
-        <form id="login">
-          <label>Usuario <input name="usuario" autocomplete="username" required></label>
-          <label>Contraseña <input name="clave" type="password" autocomplete="current-password" required></label>
-          <p id="error-acceso" class="error" role="alert"></p>
-          <button class="primary">Ingresar</button>
-        </form>
-      </div>
-    </section>
-    <div id="aplicacion" hidden>
-    <nav aria-label="Secciones">
-      <button data-panel="dashboard">Dashboard</button>
-      <button data-panel="cargas">Abastecimientos</button>
-      <button data-panel="alertas">Alertas</button>
-    </nav>
-    <p id="mensaje" role="status"></p><button id="recargar" type="button">Actualizar datos</button>
-    <section id="dashboard">
-      <h1 id="titulo-dashboard" tabindex="-1">Dashboard de abastecimiento</h1>
-      <div class="cards" id="totales"></div>
-      <div class="dashboard-grid">
-        <article class="card">
-          <h2>Alertas por tipo, nivel y estado</h2>
-          <div id="grafica-tipo"></div>
-          <details><summary>Ver tabla</summary><div id="por-tipo"></div></details>
-        </article>
-        <article class="card">
-          <h2>Compradores que abastecieron varios vehículos</h2>
-          <p>Volumen despachado por comprador y unidad de medida. Hasta 100 resultados.</p>
-          <div id="grafica-propietario"></div>
-          <details><summary>Ver tabla</summary><div id="por-propietario"></div></details>
-        </article>
-        <article class="card dashboard-wide">
-          <h2>Operaciones sospechosas por regla</h2>
-          <div id="grafica-regla"></div>
-          <details><summary>Ver tabla</summary><div id="por-regla"></div></details>
-        </article>
-      </div>
-      <p class="muted">Seis consultas del equipo pendientes de integración.</p>
-    </section>
-    <section id="cargas" hidden>
-      <h1 tabindex="-1">Abastecimientos</h1>
-      <form id="registro" class="card">
-        <h2>Registrar carga vehicular</h2>
-        <p>La operación se guarda como despachada. Selecciona un surtidor compatible con el vehículo.</p>
-        <div class="fields">
-          <label>Propietario <select name="propietario" id="propietario" required></select></label>
-          <label>Vehículo <select name="vehiculo" id="vehiculo" required></select></label>
-          <label>Surtidor y tarifa <select name="oferta" id="oferta" required></select></label>
-          <label>Cantidad (unidad del combustible) <input name="cantidad" type="number" min="0.01" step="0.01" required></label>
-        </div>
-        <button class="primary">Registrar carga</button>
+    <div class="access-form">
+      <h2>Iniciar sesión</h2>
+      <form id="login">
+        <label>Usuario <input name="usuario" autocomplete="username" maxlength="40" required></label>
+        <label>Contraseña <input name="clave" type="password" autocomplete="current-password" maxlength="128" required></label>
+        <p id="error-acceso" class="error" role="alert"></p>
+        <button class="primary" type="submit">Ingresar</button>
       </form>
-      <label class="filter">Buscar por ID <input id="buscar" inputmode="numeric" placeholder="Ej. 1001"></label>
-      <div id="lista-cargas"></div><button id="anterior" type="button">Anterior</button> <span id="pagina"></span> <button id="siguiente" type="button">Siguiente</button>
-    </section>
-    <section id="alertas" hidden>
-      <h1 tabindex="-1">Alertas de abastecimiento</h1>
-      <label class="filter">Estado
-        <select id="estado">
-          <option value="">Todos</option>
-          <option>PENDIENTE</option><option>EN_REVISION</option><option>CONFIRMADA</option><option>DESCARTADA</option><option>ATENDIDA</option>
-        </select>
-      </label>
-      <div id="lista-alertas"></div><button id="alertas-mas" type="button">Cargar más alertas</button>
-      <article id="detalle" class="card" hidden>
-        <h2 id="titulo-alerta"></h2>
-        <p id="evidencia"></p>
-        <form id="revision">
-          <label>Decisión <select name="decision" id="decision"></select></label>
-          <label>Observación <textarea name="observacion" required maxlength="400" rows="3"></textarea></label>
-          <button class="primary">Guardar revisión</button>
-        </form>
-        <h3>Historial de la alerta</h3>
-        <div id="historial"></div>
-      </article>
-    </section>
     </div>
   </main>
+
+  <div id="aplicacion" class="shell" hidden>
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <strong>Control de combustible</strong>
+      </div>
+      <nav aria-label="Secciones">
+        <button type="button" data-panel="dashboard">Dashboard</button>
+        <button type="button" data-panel="cargas">Abastecimientos</button>
+        <button type="button" data-panel="alertas">Alertas</button>
+        <button type="button" data-panel="directorio">Directorios</button>
+      </nav>
+      <button id="salir" class="sign-out" type="button">Cerrar sesión</button>
+    </aside>
+
+    <div class="workspace">
+      <header class="top">
+        <span id="contexto" class="contexto"></span>
+        <div id="sesion" class="session">
+          <span id="iniciales" class="avatar" aria-hidden="true"></span>
+          <div><strong id="usuario-activo"></strong><small id="rol-activo"></small></div>
+        </div>
+      </header>
+      <main class="content">
+        <div class="workspace-actions">
+          <p id="mensaje" role="status"></p>
+          <button id="recargar" class="subtle" type="button">Actualizar datos</button>
+        </div>
+        <section id="dashboard" aria-labelledby="titulo-dashboard" hidden>
+          <div class="section-head">
+            <h1 id="titulo-dashboard" tabindex="-1">Dashboard de abastecimiento</h1>
+            <p id="resumen-perfil" class="muted"></p>
+          </div>
+          <div class="cards" id="totales"></div>
+          <div class="dashboard-grid">
+            <article class="card">
+              <h2>Alertas por tipo, nivel y estado</h2>
+              <div id="grafica-estados"></div>
+              <div id="grafica-tipo"></div>
+              <details><summary>Ver tabla de alertas</summary><div id="por-tipo"></div></details>
+            </article>
+            <article class="card">
+              <h2>Propietarios que abastecieron varios vehículos</h2>
+              <p class="muted">Cargas despachadas con titularidad vigente al momento de la carga, por unidad de medida.</p>
+              <div id="grafica-propietario"></div>
+              <details><summary>Ver hasta 100 resultados por unidad</summary><div id="por-propietario"></div></details>
+            </article>
+            <article class="card wide">
+              <h2>Operaciones sospechosas por regla</h2>
+              <div id="grafica-regla"></div>
+              <details><summary>Ver tabla por regla</summary><div id="por-regla"></div></details>
+            </article>
+          </div>
+        </section>
+
+        <section id="cargas" aria-labelledby="titulo-cargas" hidden>
+          <div class="section-head">
+            <h1 id="titulo-cargas" tabindex="-1">Abastecimientos</h1>
+            <p id="alcance-cargas" class="muted"></p>
+          </div>
+          <details id="alta-carga" class="card registro" hidden>
+            <summary>Registrar carga vehicular</summary>
+            <form id="registro">
+              <p class="muted">La operación se guarda como despachada en Oracle.</p>
+              <div class="fields">
+                <label>Propietario <select name="propietario" id="propietario" required></select></label>
+                <label>Vehículo <select name="vehiculo" id="vehiculo" required></select></label>
+                <label>Surtidor y tarifa <select name="oferta" id="oferta" required></select></label>
+                <label>Cantidad <small id="unidad-oferta"></small><input name="cantidad" type="number" min="0.01" max="99999999.99" step="0.01" required></label>
+              </div>
+              <button class="primary" type="submit">Registrar carga</button>
+            </form>
+          </details>
+          <article class="card">
+            <h2>Historial de abastecimientos</h2>
+            <form id="filtros-cargas" class="filter-form">
+              <label>Buscar en
+                <select name="campo" id="campo">
+                  <option value="todos">Todos los campos</option>
+                  <option value="placa">Placa</option>
+                  <option value="propietario">Propietario registrado</option>
+                  <option value="estacion">Gasolinera / estación</option>
+                  <option value="trabajador">Trabajador</option>
+                </select>
+              </label>
+              <label>Texto de búsqueda
+                <input name="q" id="buscar" type="search" maxlength="120" placeholder="Placa, nombre o gasolinera">
+              </label>
+              <button class="primary" type="submit">Buscar</button>
+              <button id="limpiar-cargas" type="button">Limpiar</button>
+            </form>
+            <p id="estado-busqueda" role="status"></p>
+            <div id="lista-cargas"></div>
+            <div class="pagination">
+              <button id="anterior" type="button">Anterior</button>
+              <span id="pagina" aria-live="polite"></span>
+              <button id="siguiente" type="button">Siguiente</button>
+            </div>
+          </article>
+        </section>
+
+        <section id="alertas" aria-labelledby="titulo-alertas" hidden>
+          <div class="section-head">
+            <h1 id="titulo-alertas" tabindex="-1">Alertas de abastecimiento</h1>
+            <p id="alcance-alertas" class="muted"></p>
+          </div>
+          <article class="card">
+            <label class="filter">Estado
+              <select id="estado">
+                <option value="">Todos los estados</option>
+                <option value="PENDIENTE">Pendiente</option>
+                <option value="EN_REVISION">En revisión</option>
+                <option value="CONFIRMADA">Confirmada</option>
+                <option value="DESCARTADA">Descartada</option>
+                <option value="ATENDIDA">Atendida</option>
+              </select>
+            </label>
+            <div id="lista-alertas"></div>
+            <div class="pagination"><button id="alertas-mas" type="button">Cargar más alertas</button></div>
+          </article>
+          <article id="detalle" class="card detalle" hidden>
+            <h2 id="titulo-alerta" tabindex="-1"></h2>
+            <p id="evidencia"></p>
+            <form id="revision">
+              <label>Decisión <select name="decision" id="decision" required></select></label>
+              <label>Observación <textarea name="observacion" required maxlength="400" rows="3"></textarea></label>
+              <button class="primary" type="submit">Guardar revisión</button>
+            </form>
+            <h3>Historial de la alerta</h3>
+            <div id="historial"></div>
+          </article>
+        </section>
+
+        <section id="directorio" aria-labelledby="titulo-directorio" hidden>
+          <div class="section-head">
+            <h1 id="titulo-directorio" tabindex="-1">Directorios</h1>
+            <p class="muted">Consulta de usuarios, propietarios y vehículos registrados en Oracle.</p>
+          </div>
+          <article class="card">
+            <label class="filter">Directorio
+              <select id="recurso">
+                <option value="usuarios">Usuarios</option>
+                <option value="propietarios">Propietarios</option>
+                <option value="vehiculos">Vehículos</option>
+              </select>
+            </label>
+            <div id="lista-directorio"></div>
+            <div class="pagination">
+              <button id="directorio-anterior" type="button">Anterior</button>
+              <span id="directorio-pagina" aria-live="polite"></span>
+              <button id="directorio-siguiente" type="button">Siguiente</button>
+            </div>
+          </article>
+        </section>
+      </main>
+    </div>
+  </div>
 </body>
 </html>

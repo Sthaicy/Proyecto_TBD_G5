@@ -45,6 +45,31 @@ def test_private_routes_require_session(client):
     assert client.get('/api/dashboard').status_code == 401
 
 
+@pytest.mark.parametrize('name', ['operador', 'supervisor', 'analista'])
+def test_directory_requires_administrator(client, name):
+    role(name)
+    with patch.object(main.db, 'connection') as connection:
+        assert client.get('/api/directorio/usuarios').status_code == 403
+    connection.assert_not_called()
+
+
+@pytest.mark.parametrize('resource, record', [
+    ('usuarios', {'usuario': 'prueba', 'nombre': 'Nombre Prueba', 'rol': 'ANALISTA',
+                  'estado': 'ACTIVO', 'estacion': None}),
+    ('propietarios', {'nombre': 'Nombre Prueba', 'vehiculos': 2}),
+    ('vehiculos', {'placa': '123ABC', 'propietario': 'Nombre Prueba', 'estado': 'ACTIVO'}),
+])
+def test_directory_reads_page(client, resource, record):
+    role('administrador')
+    conn = Connection()
+    with use_connection(conn), patch.object(main.db, 'rows', return_value=[record]) as rows:
+        response = client.get(f'/api/directorio/{resource}', params={'offset': 100})
+    assert response.status_code == 200
+    assert response.json() == [record]
+    rows.assert_called_once_with(conn, main.DIRECTORIO_SQL[resource], offset=100)
+    assert conn.commits == 0
+
+
 def test_write_requires_custom_header_and_same_origin(client):
     assert client.post('/api/logout').status_code == 403
     assert client.post('/api/logout', headers={**HEADERS, 'Origin': 'https://evil.example'}).status_code == 403
@@ -104,6 +129,43 @@ def use_connection(conn):
         except BaseException:
             conn.rollback(); raise
     return patch.object(main.db, 'connection', fake)
+
+
+@pytest.mark.parametrize('campo,columnas', [
+    ('placa', ('v.placa',)),
+    ('propietario', ("p.nombres||' '||p.apellidos",)),
+    ('estacion', ('e.nombre',)),
+    ('trabajador', ("trabajador.nombres||' '||trabajador.apellidos", 'u.username')),
+])
+def test_load_search_filters_station_and_term_before_pagination(client, campo, columnas):
+    role('operador', station=2)
+    conn = Connection()
+    with use_connection(conn), patch.object(main.db, 'rows', return_value=[]) as rows:
+        response = client.get('/api/cargas', params={'q': '  Peña_100%  ', 'campo': campo, 'offset': 100})
+
+    assert response.status_code == 200
+    sql = rows.call_args.args[1]
+    assert 'WHERE s.id_estacion=:station AND (' in sql
+    assert sql.count('INSTR(') == len(columnas)
+    for columna in columnas:
+        assert sql.index(f'UPPER({columna})') < sql.index('OFFSET :offset')
+    assert 'Peña_100%' not in sql
+    assert rows.call_args.kwargs == {'offset': 100, 'station': 2, 'q': 'Peña_100%'}
+
+
+def test_general_search_keeps_exact_operation_id(client):
+    role('analista')
+    with use_connection(Connection()), patch.object(main.db, 'rows', return_value=[]) as rows:
+        response = client.get('/api/cargas', params={'q': '2458'})
+    assert response.status_code == 200
+    assert 'TO_CHAR(t.id_transaccion)=:q' in rows.call_args.args[1]
+    assert rows.call_args.kwargs == {'offset': 0, 'q': '2458'}
+
+
+def test_load_search_rejects_unknown_fields_and_long_terms(client):
+    role('analista')
+    assert client.get('/api/cargas', params={'campo': 'fecha', 'q': 'hoy'}).status_code == 422
+    assert client.get('/api/cargas', params={'q': 'a' * 121}).status_code == 422
 
 
 def test_registration_is_single_transaction(client):
