@@ -7,7 +7,7 @@ const perfiles = {
   administrador: {
     nombre: 'Administrador',
     paneles: ['dashboard', 'cargas', 'alertas', 'directorio'],
-    resumen: 'Supervisa la operación y consulta los directorios desde el menú.',
+    resumen: 'Supervisa la operación y gestiona el estado de las cuentas desde Directorios.',
   },
   operador: { nombre: 'Operador de estación', paneles: ['cargas'] },
   analista: {
@@ -40,7 +40,7 @@ const tonos = {
   ACTIVO: 'active', INACTIVO: 'inactive', DESCARTADA: 'inactive',
 };
 const directorios = {
-  usuarios: ['Usuario', 'Nombre', 'Rol', 'Estado', 'Estación'],
+  usuarios: ['Usuario', 'Nombre', 'Rol', 'Estado', 'Estación', 'Acción'],
   propietarios: ['Propietario', 'Vehículos activos'],
   vehiculos: ['Placa', 'Propietario vigente', 'Estado'],
 };
@@ -300,6 +300,53 @@ async function cargarDashboard() {
   renderizarGraficas(datos);
 }
 
+function mostrarEstadoCuenta(texto = '', error = false) {
+  const estado = el('estado-cuenta');
+  estado.textContent = texto;
+  estado.dataset.error = String(error);
+}
+
+function accionEstadoCuenta(fila) {
+  const id = Number(fila.id_usuario);
+  if (!Number.isSafeInteger(id) || id <= 0) return '—';
+  if (id === Number(usuarioActivo.id)) return 'Tu cuenta';
+  if (!['ACTIVO', 'INACTIVO'].includes(fila.estado)) return '—';
+
+  const activar = fila.estado === 'INACTIVO';
+  const estado = activar ? 'ACTIVO' : 'INACTIVO';
+  const accion = activar ? 'Activar' : 'Desactivar';
+  const boton = document.createElement('button');
+  boton.type = 'button';
+  boton.textContent = accion;
+  boton.setAttribute('aria-label', `${accion} cuenta de ${fila.usuario}`);
+  if (!activar) boton.className = 'desactivar-cuenta';
+
+  boton.onclick = async () => {
+    const detalle = activar ? '' : ' Se cerrarán sus sesiones en la aplicación.';
+    if (!window.confirm(`¿${accion} la cuenta ${fila.usuario}?${detalle}`)) return;
+
+    const sesion = usuarioActivo;
+    boton.disabled = true;
+    let guardado = false;
+    mostrarEstadoCuenta('Guardando el estado de la cuenta…');
+    try {
+      await api(`usuarios/${id}/estado`, { method: 'PATCH', body: JSON.stringify({ estado }) });
+      guardado = true;
+      if (sesion !== usuarioActivo || el('recurso').value !== 'usuarios') return;
+      mostrarEstadoCuenta(`La cuenta ${fila.usuario} quedó ${activar ? 'activa' : 'inactiva'}.`);
+      if (panelActivo === 'directorio') await cargarDirectorio();
+    } catch (error) {
+      if (sesion !== usuarioActivo || el('recurso').value !== 'usuarios') return;
+      mostrarEstadoCuenta(guardado
+        ? 'Se guardó el cambio. Pulsa Actualizar datos para ver el estado nuevo.'
+        : error.message, true);
+    } finally {
+      boton.disabled = guardado;
+    }
+  };
+  return boton;
+}
+
 async function cargarDirectorio(offset = offsetDirectorio) {
   const solicitud = ++solicitudDirectorio;
   const sesion = usuarioActivo;
@@ -308,7 +355,9 @@ async function cargarDirectorio(offset = offsetDirectorio) {
   if (solicitud !== solicitudDirectorio || sesion !== usuarioActivo) return;
   offsetDirectorio = offset;
   const filas = datos.map(fila => {
-    if (recurso === 'usuarios') return [fila.usuario, fila.nombre, fila.rol, insignia(fila.estado), fila.estacion];
+    if (recurso === 'usuarios') {
+      return [fila.usuario, fila.nombre, fila.rol, insignia(fila.estado), fila.estacion, accionEstadoCuenta(fila)];
+    }
     if (recurso === 'propietarios') return [fila.nombre, formato.format(fila.vehiculos)];
     return [fila.placa, fila.propietario, insignia(fila.estado)];
   });
@@ -337,6 +386,7 @@ async function iniciar() {
   el('registro').reset();
   el('estado').value = '';
   el('recurso').value = 'usuarios';
+  mostrarEstadoCuenta();
   el('acceso').hidden = true;
   el('aplicacion').hidden = false;
   el('usuario-activo').textContent = cuenta.usuario;
@@ -432,7 +482,10 @@ el('anterior').onclick = () => ejecutar(() => cargarCargas({ ...consultaCargas, 
 el('siguiente').onclick = () => ejecutar(() => cargarCargas({ ...consultaCargas, offset: consultaCargas.offset + paginaTamano }));
 el('estado').onchange = () => ejecutar(() => cargarAlertas());
 el('alertas-mas').onclick = () => ejecutar(() => cargarAlertas(true));
-el('recurso').onchange = () => ejecutar(() => cargarDirectorio(0));
+el('recurso').onchange = () => ejecutar(() => {
+  mostrarEstadoCuenta();
+  return cargarDirectorio(0);
+});
 el('directorio-anterior').onclick = () => ejecutar(() => cargarDirectorio(Math.max(0, offsetDirectorio - paginaTamano)));
 el('directorio-siguiente').onclick = () => ejecutar(() => cargarDirectorio(offsetDirectorio + paginaTamano));
 document.querySelectorAll('[data-panel]').forEach(button => {

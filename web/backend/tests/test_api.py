@@ -1,5 +1,6 @@
 """Contract/security tests. Oracle integration must also run against the deployed schema."""
 from contextlib import contextmanager
+from types import SimpleNamespace
 from unittest.mock import patch
 import time
 
@@ -54,7 +55,7 @@ def test_directory_requires_administrator(client, name):
 
 
 @pytest.mark.parametrize('resource, record', [
-    ('usuarios', {'usuario': 'prueba', 'nombre': 'Nombre Prueba', 'rol': 'ANALISTA',
+    ('usuarios', {'id_usuario': 8, 'usuario': 'prueba', 'nombre': 'Nombre Prueba', 'rol': 'ANALISTA',
                   'estado': 'ACTIVO', 'estacion': None}),
     ('propietarios', {'nombre': 'Nombre Prueba', 'vehiculos': 2}),
     ('vehiculos', {'placa': '123ABC', 'propietario': 'Nombre Prueba', 'estado': 'ACTIVO'}),
@@ -110,12 +111,18 @@ class Cursor:
         self.conn.sql.append(sql)
         if self.conn.fail_detail and sql.startswith('INSERT INTO detalle'):
             raise RuntimeError('detail failure')
+    def callproc(self, name, parameters):
+        self.conn.procedures.append((name, parameters))
+        if self.conn.procedure_error:
+            raise self.conn.procedure_error
     def fetchone(self): return self.conn.value
 
 
 class Connection:
-    def __init__(self, value=(1,), fail_detail=False):
+    def __init__(self, value=(1,), fail_detail=False, procedure_error=None):
         self.value, self.fail_detail = value, fail_detail
+        self.procedure_error = procedure_error
+        self.procedures = []
         self.sql = []; self.commits = 0; self.rollbacks = 0
     def cursor(self): return Cursor(self)
     def commit(self): self.commits += 1
@@ -129,6 +136,84 @@ def use_connection(conn):
         except BaseException:
             conn.rollback(); raise
     return patch.object(main.db, 'connection', fake)
+
+
+@pytest.mark.parametrize('name, status', [(None, 401), ('analista', 403), ('operador', 403), ('supervisor', 403)])
+def test_user_state_change_requires_administrator(client, name, status):
+    if name:
+        role(name)
+    with patch.object(main.db, 'connection') as connection:
+        response = client.patch('/api/usuarios/8/estado', headers=HEADERS, json={'estado': 'INACTIVO'})
+    assert response.status_code == status
+    connection.assert_not_called()
+
+
+@pytest.mark.parametrize('user_id, state, status', [
+    (7, 'INACTIVO', 409), (8, 'BLOQUEADO', 422), (0, 'ACTIVO', 422),
+])
+def test_user_state_rejects_self_change_and_invalid_values(client, user_id, state, status):
+    role('administrador')
+    with patch.object(main.db, 'connection') as connection:
+        response = client.patch(f'/api/usuarios/{user_id}/estado', headers=HEADERS, json={'estado': state})
+    assert response.status_code == status
+    connection.assert_not_called()
+
+
+def test_deactivation_revokes_only_target_sessions_and_reactivation_requires_login(client):
+    role('administrador')
+    conn = Connection()
+    expires = time.time() + 60
+    main.sessions.update({'admin': (7, expires), 'target': (8, expires), 'target-other': (8, expires)})
+
+    with use_connection(conn):
+        disabled = client.patch('/api/usuarios/8/estado', headers=HEADERS, json={'estado': 'INACTIVO'})
+        enabled = client.patch('/api/usuarios/8/estado', headers=HEADERS, json={'estado': 'ACTIVO'})
+
+    assert disabled.status_code == enabled.status_code == 200
+    assert disabled.json() == {'estado': 'INACTIVO'}
+    assert enabled.json() == {'estado': 'ACTIVO'}
+    assert conn.procedures == [('cambiar_estado_usuario_web', [7, 8, 'INACTIVO']),
+                               ('cambiar_estado_usuario_web', [7, 8, 'ACTIVO'])]
+    assert conn.commits == 2 and conn.rollbacks == 0
+    assert main.sessions == {'admin': (7, expires)}
+    main.app.dependency_overrides.clear()
+    with patch.object(main.db, 'connection') as connection:
+        assert client.get('/api/me', headers={'Cookie': 'fuel_session=target'}).status_code == 401
+    connection.assert_not_called()
+
+
+@pytest.mark.parametrize('code, status, message', [
+    (20211, 409, 'oracle message'), (20212, 403, 'oracle message'), (20213, 409, 'oracle message'),
+    (20214, 404, 'oracle message'),
+    (6550, 503, 'PLS-00201 CAMBIAR_ESTADO_USUARIO_WEB'),
+])
+def test_user_state_change_rolls_back_if_oracle_rejects_it(client, code, status, message):
+    role('administrador')
+    conn = Connection(procedure_error=main.oracledb.DatabaseError(SimpleNamespace(code=code, message=message)))
+    main.sessions['target'] = (8, time.time() + 60)
+    with use_connection(conn):
+        response = client.patch('/api/usuarios/8/estado', headers=HEADERS, json={'estado': 'INACTIVO'})
+    assert response.status_code == status
+    assert message not in response.text
+    if code == 6550:
+        assert 'sql/07_estado_usuario_web.sql' in response.json()['detail']
+    assert conn.commits == 0 and conn.rollbacks == 1
+    assert 'target' in main.sessions
+
+
+def test_concurrent_deactivation_prevents_new_session_from_stale_login(client):
+    conn = Connection()
+    account = {'id': 8, 'rol_bd': 'ANALISTA', 'password_hash': 'encoded'}
+
+    def verify_during_deactivation(*args):
+        main.cambiar_estado_usuario(8, main.EstadoUsuario(estado='INACTIVO'), {'id': 7, 'rol': 'administrador'})
+        return True
+
+    with use_connection(conn), patch.object(main.db, 'rows', return_value=[account]), \
+         patch.object(main, 'verify_password', side_effect=verify_during_deactivation):
+        response = client.post('/api/login', headers=HEADERS, json={'usuario': 'cuenta', 'clave': 'prueba'})
+    assert response.status_code == 409
+    assert 'set-cookie' not in response.headers and not main.sessions
 
 
 @pytest.mark.parametrize('campo,columnas', [

@@ -10,6 +10,7 @@ from typing import Annotated, Literal
 
 import oracledb
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import Path as PathParameter
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -20,6 +21,7 @@ log = logging.getLogger('fuel')
 sessions = {}
 attempts = {}
 lock = RLock()
+session_version = 0
 dummy_hash = hash_password(secrets.token_urlsafe(24))
 secure_cookie = os.getenv('COOKIE_SECURE', 'false').lower() == 'true'
 
@@ -81,6 +83,10 @@ class Revision(BaseModel):
     observacion: str = Field(min_length=1, max_length=400)
 
 
+class EstadoUsuario(BaseModel):
+    estado: Literal['ACTIVO', 'INACTIVO']
+
+
 USER_SQL = '''SELECT u.id_usuario id, u.username usuario, u.id_estacion estacion,
     r.nombre rol_bd FROM usuario_sistema u JOIN rol r ON r.id_rol=u.id_rol
     WHERE u.id_usuario=:id AND u.estado='ACTIVO' '''
@@ -121,6 +127,7 @@ def login(data: Login, request: Request, response: Response):
     address = request.client.host
     now = time.time()
     with lock:
+        login_version = session_version
         for key in list(attempts):
             if attempts[key][1] <= now:
                 attempts.pop(key)
@@ -139,6 +146,8 @@ def login(data: Login, request: Request, response: Response):
     token = secrets.token_urlsafe(32)
     with lock:
         attempts.pop(address, None)
+        if login_version != session_version:
+            raise HTTPException(409, 'Vuelve a intentar el inicio de sesión.')
         for key in list(sessions):
             if sessions[key][1] <= now:
                 sessions.pop(key)
@@ -165,7 +174,7 @@ def me(account=Depends(user)):
 
 
 DIRECTORIO_SQL = {
-    'usuarios': '''SELECT u.username usuario, p.nombres||' '||p.apellidos nombre,
+    'usuarios': '''SELECT u.id_usuario, u.username usuario, p.nombres||' '||p.apellidos nombre,
             r.nombre rol, u.estado, e.nombre estacion
         FROM usuario_sistema u
         JOIN persona p ON p.id_persona=u.id_persona
@@ -199,6 +208,49 @@ def directorio(recurso: Literal['usuarios', 'propietarios', 'vehiculos'],
     allowed(account, 'administrador')
     with db.connection() as conn:
         return db.rows(conn, DIRECTORIO_SQL[recurso], offset=offset)
+
+
+ERRORES_ESTADO_USUARIO = {
+    20211: (409, 'La cuenta no admite ese cambio de estado.'),
+    20212: (403, 'La cuenta administradora ya no tiene permiso para esta operación.'),
+    20213: (409, 'No puedes cambiar el estado de tu propia cuenta.'),
+    20214: (404, 'Cuenta no encontrada.'),
+}
+
+
+@app.patch('/api/usuarios/{id_usuario}/estado')
+def cambiar_estado_usuario(id_usuario: Annotated[int, PathParameter(gt=0)],
+                          data: EstadoUsuario, account=Depends(user)):
+    global session_version
+    allowed(account, 'administrador')
+    if id_usuario == account['id']:
+        raise HTTPException(*ERRORES_ESTADO_USUARIO[20213])
+
+    with db.connection() as conn:
+        try:
+            with conn.cursor() as cur:
+                cur.callproc('cambiar_estado_usuario_web', [account['id'], id_usuario, data.estado])
+        except oracledb.Error as exc:
+            oracle_error = exc.args[0]
+            code = getattr(oracle_error, 'code', 0)
+            error = ERRORES_ESTADO_USUARIO.get(code)
+            if error is not None:
+                raise HTTPException(*error) from exc
+            message = getattr(oracle_error, 'message', '').upper()
+            if (code == 6550 and 'CAMBIAR_ESTADO_USUARIO_WEB' in message
+                    and ('PLS-00201' in message or 'PLS-00905' in message)):
+                raise HTTPException(503, 'Revisa la instalación de sql/07_estado_usuario_web.sql y su permiso de ejecución.') from exc
+            raise
+
+        with lock:
+            conn.commit()
+            if data.estado == 'INACTIVO':
+                # A login that read the old state cannot publish a session after revocation.
+                session_version += 1
+                for token, session in list(sessions.items()):
+                    if session[0] == id_usuario:
+                        sessions.pop(token)
+    return {'estado': data.estado}
 
 
 @app.get('/api/catalogos')

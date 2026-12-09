@@ -101,9 +101,9 @@ label small { font-weight: 500; }
 .workspace-actions .subtle { margin-left: auto; flex: none; border-color: var(--line); }
 #mensaje { color: var(--accent); font-weight: 650; }
 #mensaje[data-error="true"] { color: #a52838; }
-#estado-busqueda { color: var(--muted); margin-bottom: .65rem; }
-#estado-busqueda[data-error="true"] { color: #a52838; }
-#estado-busqueda:empty { display: none; }
+#estado-busqueda, #estado-cuenta { color: var(--muted); }
+#estado-busqueda:not(:empty), #estado-cuenta:not(:empty) { margin-bottom: .65rem; }
+#estado-busqueda[data-error="true"], #estado-cuenta[data-error="true"] { color: #a52838; }
 .section-head { margin-bottom: 1.25rem; display: grid; gap: .42rem; }
 .cards, .dashboard-grid { display: grid; gap: .9rem; }
 .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: .9rem; }
@@ -138,6 +138,7 @@ th { background: #e5f1f6; color: #214c5e; white-space: nowrap; }
 tbody tr:nth-child(even) { background: #f6fafc; }
 tbody tr:last-child td { border-bottom: 0; }
 td button { padding: .35rem .6rem; min-height: 2.15rem; white-space: nowrap; color: var(--accent); }
+td button.desactivar-cuenta { color: #93243b; border-color: #d3a2aa; }
 .badge { display: inline-block; background: #e3eff4; color: #244f60; font-size: .8125rem; font-weight: 650; padding: .23rem .5rem; border-radius: .4rem; white-space: nowrap; }
 .badge[data-tone="pending"], .badge[data-tone="medium"] { color: #774717; background: #f8ebd5; }
 .badge[data-tone="high"] { color: #93243b; background: #f9e4e8; }
