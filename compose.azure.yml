@@ -1,0 +1,42 @@
+# Ejecutar junto a docker-compose.yml, dentro de la VM con Oracle ya funcionando.
+# Las credenciales web se leen en la VM; nunca entran en la imagen.
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: web/backend/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - ./web/.env
+    environment:
+      DB_DSN: oracle:1521/FREEPDB1
+      COOKIE_SECURE: "true"
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=20)"]
+      interval: 30s
+      timeout: 25s
+      retries: 3
+      start_period: 30s
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      WEB_DOMAIN: ${WEB_DOMAIN:?Agrega WEB_DOMAIN al .env de la raiz en la VM}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  caddy-data:
+    name: fuel-web-caddy-data
+  caddy-config:
+    name: fuel-web-caddy-config

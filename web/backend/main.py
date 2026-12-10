@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from . import db
+from .diagnostics import describe_error
 from .security import ROLES, TRANSITIONS, hash_password, verify_password
 
 log = logging.getLogger('fuel')
@@ -60,10 +61,11 @@ async def request_guard(request, call_next):
 async def oracle_error(request, exc):
     error = exc.args[0]
     code = getattr(error, 'code', 0)
-    log.error('Oracle error code=%s', code)  # Never log SQL/binds/passwords.
+    full_code, hint = describe_error(exc)
+    log.error('Oracle error %s: %s', full_code, hint)
     if code in (1, 2290, 2291, 2292, 1400, 1407) or 20000 <= code <= 20999:
         return JSONResponse({'detail': 'Oracle rechazó la operación. Comprueba relaciones, vigencias, capacidad y valores.'}, status_code=409)
-    return JSONResponse({'detail': 'No se pudo consultar Oracle. Revisa conexión, permisos y esquema en el servidor.'}, status_code=503)
+    return JSONResponse({'detail': f'{full_code}: {hint}'}, status_code=503)
 
 
 class Login(BaseModel):
