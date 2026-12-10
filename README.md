@@ -329,6 +329,52 @@ sobre las tablas existentes. No crea, elimina ni vuelve a poblar el esquema.
 Si el usuario ya existe, el administrador debe revisar los permisos en vez de
 borrarlo. No vuelvas a ejecutar los scripts 01/02 sobre tu base existente.
 
+### Módulos de administración
+
+Después de provisionar `FUEL_WEB`, aplica [08_administracion_web.sql](sql/08_administracion_web.sql)
+como `FUEL_APP` en Oracle antes de arrancar esta versión. El script concede permisos
+para leer y gestionar las tablas del modelo final.
+
+```bash
+sudo docker compose exec oracle sqlplus -L FUEL_APP@//localhost:1521/FREEPDB1 @/workspace/sql/08_administracion_web.sql
+```
+
+La interfaz usa la barra lateral de [index.html](web/frontend/index.html), una tabla
+reutilizable en [app.js](web/frontend/app.js) y los filtros y formularios en
+[admin.js](web/frontend/admin.js). Pulsa una fila o su primera celda con
+el teclado para abrir el detalle. Ordena la página visible pulsando el encabezado.
+
+| Módulo | Filtros y resultado |
+| --- | --- |
+| Dashboard | Indicadores de cargas y alertas, y acceso a los dos informes de consumo. |
+| Abastecimientos | Fechas, combustible, categoría, estado y texto. Muestra cantidad en su unidad, monto, surtidor, operador y propietario registrado. El registro de cargas corresponde al rol Operador. |
+| Estaciones | Nombre o código ANH, ubicación, estado y combustible. Muestra surtidores y combustibles disponibles. |
+| Vehículos | Placa, marca, modelo, categoría, combustible, cilindrada, propietario y estado. Incluye ficha técnica y titularidad vigente. |
+| Propietarios | Búsqueda por nombre o CI. Muestra teléfono, cantidad de vehículos vinculados vigentes y volumen despachado por unidad. |
+| Alertas | Fechas, tipo, nivel, estado, placa, estación, analista y días transcurridos. El modal incluye evidencia, historial y revisión según el rol. |
+| Reportes | Fechas, combustible, nivel (categoría vehicular) y estación. Consumo diario por cilindrada y comparación por categoría. El CSV contiene la página seleccionada. |
+| Auditoría | Búsqueda por texto en los cambios, fechas, cuenta, datos afectados y operación. El detalle conserva el ID del registro y el nombre de la tabla de Oracle. |
+| Reglas | Tipo, combustible, alcance, estado y vigencia. Crea o edita reglas y registra nuevas versiones con el vínculo a la original. |
+| Precios | Combustible, tarifa y fecha o estado de vigencia. Permite registrar un precio y programar su reemplazo. |
+
+Buscar aplica los filtros desde la primera página. Limpiar restablece los filtros y
+recarga esa página. Las fechas ingresadas son horas de Bolivia. Para reglas y precios
+el inicio se incluye y el fin se excluye. Los cambios pasan por Oracle en una
+transacción y los cruces de vigencia devuelven HTTP 409. Las reglas que ya generaron
+alertas conservan su significado mediante una nueva versión. La comparación de
+consumo usa las referencias de `referencia_consumo` aplicables a la fecha de despacho,
+con una expectativa por vehículo y ventana con actividad. Las ventanas parciales
+conservan la expectativa completa.
+
+Los listados administrativos consultan `GET /api/admin/listados/{modulo}`, y las
+vistas analíticas `GET /api/admin/reportes/{cilindrada|esperado}`. Ambos aceptan
+`offset` y devuelven hasta 100 filas. Los contratos de escritura para reglas, precios,
+estados aparecen en `/docs` cuando FastAPI está en ejecución. Las
+consultas parametrizadas y las transacciones están en
+[admin.py](web/backend/admin.py) y [admin_operaciones.py](web/backend/admin_operaciones.py).
+
+### Configuración local de la conexión
+
 En tu computadora, abre `web/.env`:
 
 ```bash

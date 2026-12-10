@@ -7,7 +7,8 @@
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="charts.css">
   <script defer src="charts.js"></script>
-  <script defer src="app.js"></script>
+  <script defer src="admin.js?v=3"></script>
+  <script defer src="app.js?v=3"></script>
 </head>
 <body>
   <main id="acceso" class="access">
@@ -36,8 +37,15 @@
       <nav aria-label="Secciones">
         <button type="button" data-panel="dashboard">Dashboard</button>
         <button type="button" data-panel="cargas">Abastecimientos</button>
+        <button type="button" data-panel="estaciones">Estaciones</button>
+        <button type="button" data-panel="vehiculos">Vehículos</button>
+        <button type="button" data-panel="propietarios">Propietarios</button>
         <button type="button" data-panel="alertas">Alertas</button>
-        <button type="button" data-panel="directorio">Directorios</button>
+        <button type="button" data-panel="reportes">Reportes</button>
+        <button type="button" data-panel="auditoria">Auditoría</button>
+        <button type="button" data-panel="reglas">Reglas</button>
+        <button type="button" data-panel="precios">Precios</button>
+        <button type="button" data-panel="directorio">Usuarios</button>
       </nav>
       <button id="salir" class="sign-out" type="button">Cerrar sesión</button>
     </aside>
@@ -61,6 +69,11 @@
             <p id="resumen-perfil" class="muted"></p>
           </div>
           <div class="cards" id="totales"></div>
+          <article id="analisis-dashboard" class="card dashboard-reportes" hidden>
+            <h2>Análisis de consumo</h2>
+            <button type="button" data-informe="cilindrada">Consumo diario por cilindrada</button>
+            <button type="button" data-informe="esperado">Consumo real frente al esperado</button>
+          </article>
           <div class="dashboard-grid">
             <article class="card">
               <h2>Alertas por tipo, nivel y estado</h2>
@@ -115,6 +128,7 @@
               <label>Texto de búsqueda
                 <input name="q" id="buscar" type="search" maxlength="120" placeholder="Placa, nombre o gasolinera">
               </label>
+              <div id="campos-cargas" class="fields filter-extra"></div>
               <button class="primary" type="submit">Buscar</button>
               <button id="limpiar-cargas" type="button">Limpiar</button>
             </form>
@@ -134,22 +148,32 @@
             <p id="alcance-alertas" class="muted"></p>
           </div>
           <article class="card">
-            <label class="filter">Estado
-              <select id="estado">
+            <form id="filtros-alertas">
+              <div id="campos-alertas" class="fields">
+                <label>Estado <select id="estado" name="estado">
                 <option value="">Todos los estados</option>
                 <option value="PENDIENTE">Pendiente</option>
                 <option value="EN_REVISION">En revisión</option>
                 <option value="CONFIRMADA">Confirmada</option>
                 <option value="DESCARTADA">Descartada</option>
                 <option value="ATENDIDA">Atendida</option>
-              </select>
-            </label>
+                </select></label>
+              </div>
+              <div class="filter-actions">
+                <button class="primary" type="submit">Buscar</button>
+                <button id="limpiar-alertas" type="button">Limpiar</button>
+              </div>
+            </form>
             <div id="lista-alertas"></div>
             <div class="pagination"><button id="alertas-mas" type="button">Cargar más alertas</button></div>
           </article>
-          <article id="detalle" class="card detalle" hidden>
-            <h2 id="titulo-alerta" tabindex="-1"></h2>
-            <p id="evidencia"></p>
+          <dialog id="detalle" class="modal" aria-labelledby="titulo-alerta">
+            <header class="modal-head">
+              <h2 id="titulo-alerta" tabindex="-1"></h2>
+              <button type="button" id="cerrar-alerta">Cerrar</button>
+            </header>
+            <div id="evidencia"></div>
+            <p id="error-alerta" class="error" role="status"></p>
             <form id="revision">
               <label>Decisión <select name="decision" id="decision" required></select></label>
               <label>Observación <textarea name="observacion" required maxlength="400" rows="3"></textarea></label>
@@ -157,22 +181,19 @@
             </form>
             <h3>Historial de la alerta</h3>
             <div id="historial"></div>
-          </article>
+          </dialog>
         </section>
 
         <section id="directorio" aria-labelledby="titulo-directorio" hidden>
           <div class="section-head">
-            <h1 id="titulo-directorio" tabindex="-1">Directorios</h1>
-            <p class="muted">Activa o desactiva cuentas y consulta los registros de propietarios y vehículos.</p>
+            <h1 id="titulo-directorio" tabindex="-1">Usuarios</h1>
           </div>
           <article class="card">
-            <label class="filter">Directorio
-              <select id="recurso">
-                <option value="usuarios">Usuarios</option>
-                <option value="propietarios">Propietarios</option>
-                <option value="vehiculos">Vehículos</option>
-              </select>
-            </label>
+            <form id="filtros-usuarios" class="filter-actions">
+              <label>Usuario, nombre, rol o estación <input name="q" type="search" maxlength="120"></label>
+              <button class="primary" type="submit">Buscar</button>
+              <button id="limpiar-usuarios" type="button">Limpiar</button>
+            </form>
             <p id="estado-cuenta" role="status"></p>
             <div id="lista-directorio"></div>
             <div class="pagination">
@@ -185,5 +206,12 @@
       </main>
     </div>
   </div>
+  <dialog id="detalle-fila" class="modal" aria-labelledby="titulo-fila">
+    <header class="modal-head">
+      <h2 id="titulo-fila" tabindex="-1"></h2>
+      <button type="button" id="cerrar-fila">Cerrar</button>
+    </header>
+    <div id="contenido-fila"></div>
+  </dialog>
 </body>
 </html>

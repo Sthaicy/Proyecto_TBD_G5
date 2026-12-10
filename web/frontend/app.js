@@ -6,8 +6,9 @@ const paginaTamano = 100;
 const perfiles = {
   administrador: {
     nombre: 'Administrador',
-    paneles: ['dashboard', 'cargas', 'alertas', 'directorio'],
-    resumen: 'Supervisa la operación y gestiona el estado de las cuentas desde Directorios.',
+    paneles: ['dashboard', 'cargas', 'estaciones', 'vehiculos', 'propietarios', 'alertas',
+      'reportes', 'auditoria', 'reglas', 'precios', 'directorio'],
+    resumen: 'Supervisa los abastecimientos y el seguimiento de alertas.',
   },
   operador: { nombre: 'Operador de estación', paneles: ['cargas'] },
   analista: {
@@ -33,26 +34,26 @@ const etiquetas = {
   DESCARTADA: 'Descartada', ATENDIDA: 'Atendida', ALTO: 'Alto', MEDIO: 'Medio', BAJO: 'Bajo',
   DESPACHADA: 'Despachada', NO_DESPACHADA: 'Sin despacho', POR_CONFIRMAR: 'Por confirmar',
   ACTIVO: 'Activo', INACTIVO: 'Inactivo', BLOQUEADO: 'Bloqueado',
+  ACTIVA: 'Activa', INACTIVA: 'Inactiva', VIGENTE: 'Vigente', PROGRAMADA: 'Programada',
+  VENCIDA: 'Vencida', BAJA: 'Baja', MEDIA: 'Media', ALTA: 'Alta', CRITICA: 'Crítica',
+  SIN_TITULARIDAD_VIGENTE: 'Sin titularidad vigente',
 };
 const tonos = {
   PENDIENTE: 'pending', POR_CONFIRMAR: 'pending', EN_REVISION: 'medium', MEDIO: 'medium', ALTO: 'high',
   CONFIRMADA: 'confirmed', ATENDIDA: 'confirmed', DESPACHADA: 'confirmed',
   ACTIVO: 'active', INACTIVO: 'inactive', DESCARTADA: 'inactive',
+  ACTIVA: 'active', INACTIVA: 'inactive', VIGENTE: 'active', PROGRAMADA: 'pending',
+  VENCIDA: 'inactive', MEDIA: 'medium', ALTA: 'high', CRITICA: 'high',
 };
-const directorios = {
-  usuarios: ['Usuario', 'Nombre', 'Rol', 'Estado', 'Estación', 'Acción'],
-  propietarios: ['Propietario', 'Vehículos activos'],
-  vehiculos: ['Placa', 'Propietario vigente', 'Estado'],
-};
-
 let usuarioActivo, panelActivo, alertaAbierta;
 let catalogos;
 let consultaCargas = { q: '', campo: 'todos', offset: 0 };
 let listaAlertas = [], offsetAlertas = 0;
 let offsetDirectorio = 0;
+let consultaUsuarios = {}, consultaAlertas = {};
 let solicitudCargas = 0, solicitudAlertas = 0, solicitudDetalle = 0, solicitudDirectorio = 0;
 
-const puedeRegistrar = () => ['operador', 'administrador'].includes(usuarioActivo?.rol);
+const puedeRegistrar = () => usuarioActivo?.rol === 'operador';
 const puedeRevisar = () => ['supervisor', 'administrador'].includes(usuarioActivo?.rol);
 
 function mensaje(texto = '', error = false) {
@@ -90,7 +91,7 @@ function insignia(valor) {
   return badge;
 }
 
-function tabla(id, columnas, filas, vacio = 'Sin registros para mostrar.') {
+function tabla(id, columnas, filas, vacio = 'Sin registros para mostrar.', abrir = null) {
   const destino = el(id);
   if (!filas.length) {
     const estado = document.createElement('p');
@@ -105,17 +106,65 @@ function tabla(id, columnas, filas, vacio = 'Sin registros para mostrar.') {
   wrapper.setAttribute('aria-label', 'Tabla de ' + columnas.slice(0, 2).join(' y ').toLowerCase());
   const table = document.createElement('table');
   const head = table.createTHead().insertRow();
-  for (const text of columnas) {
+  const body = table.createTBody();
+  const ordenadas = filas.map((fila, indice) => ({ fila, indice }));
+  const collation = new Intl.Collator('es-BO', { numeric: true, sensitivity: 'base' });
+  let orden, ascendente;
+  const mostrar = () => {
+    body.replaceChildren();
+    for (const { fila, indice } of ordenadas) {
+      const tr = body.insertRow();
+      const abrirFila = () => {
+        if (abrir) return abrir(indice);
+        abrirFicha('Detalle de la fila', Object.fromEntries(columnas.map((columna, i) => [columna, fila[i]])));
+      };
+      tr.className = 'table-row-detail';
+      tr.onclick = event => {
+        if (!event.target.closest('button,a,input,select,textarea') && !window.getSelection()?.toString()) {
+          tr.querySelector('.table-link')?.focus();
+          abrirFila();
+        }
+      };
+      for (const [i, value] of fila.entries()) {
+        const cell = tr.insertCell();
+        if (i === 0 && !(value instanceof Node)) {
+          const link = botonAdmin(String(value ?? '—'), abrirFila);
+          link.className = 'table-link';
+          link.setAttribute('aria-label', `Ver detalle de la fila ${String(value ?? indice + 1)}`);
+          cell.append(link);
+        } else {
+          cell.append(value instanceof Node ? value : String(value ?? '—'));
+        }
+      }
+    }
+  };
+  for (const [indice, text] of columnas.entries()) {
     const th = document.createElement('th');
     th.scope = 'col';
-    th.textContent = text;
+    if (['Acción', 'Acciones'].includes(text)) {
+      th.textContent = text;
+    } else {
+      const button = botonAdmin(text, () => {
+        ascendente = orden === indice ? !ascendente : true;
+        orden = indice;
+        for (const header of head.cells) header.removeAttribute('aria-sort');
+        th.setAttribute('aria-sort', ascendente ? 'ascending' : 'descending');
+        ordenadas.sort((a, b) => {
+          const izquierda = a.fila[indice];
+          const derecha = b.fila[indice];
+          const texto = v => v instanceof Node ? v.textContent : String(v ?? '');
+          const orden = typeof izquierda === 'number' && typeof derecha === 'number'
+            ? izquierda - derecha : collation.compare(texto(izquierda), texto(derecha));
+          return (ascendente ? 1 : -1) * orden || a.indice - b.indice;
+        });
+        mostrar();
+      });
+      button.className = 'table-sort';
+      th.append(button);
+    }
     head.append(th);
   }
-  const body = table.createTBody();
-  for (const fila of filas) {
-    const tr = body.insertRow();
-    for (const value of fila) tr.insertCell().append(value instanceof Node ? value : String(value ?? '—'));
-  }
+  mostrar();
   wrapper.append(table);
   destino.replaceChildren(wrapper);
 }
@@ -129,7 +178,7 @@ function paginacion(pagina, anterior, siguiente, offset, cantidad) {
 function cerrarDetalle() {
   solicitudDetalle++;
   alertaAbierta = null;
-  el('detalle').hidden = true;
+  if (el('detalle').open) el('detalle').close();
   el('revision').reset();
 }
 
@@ -140,6 +189,7 @@ function cerrarVista() {
   el('aplicacion').hidden = true;
   el('acceso').hidden = false;
   cerrarDetalle();
+  if (el('detalle-fila').open) el('detalle-fila').close();
   el('login').reset();
 }
 
@@ -214,10 +264,13 @@ async function cargarCargas(consulta = consultaCargas) {
     if (!vigente()) return;
     if (!Array.isArray(datos)) throw new Error('El servidor devolvió una respuesta inesperada.');
     consultaCargas = consulta;
-    tabla('lista-cargas', ['Placa', 'Propietario registrado', 'Gasolinera', 'Trabajador', 'Cantidad', 'Despacho', 'Fecha (Bolivia)', 'ID'],
-      datos.map(c => [c.placa, c.propietario, c.estacion, c.trabajador || c.actor, `${formato.format(c.cantidad)} ${c.unidad}`,
-        insignia(c.despacho), fechaVisible(c.fecha), c.id]),
-      consulta.q ? 'No encontramos abastecimientos que coincidan con tu búsqueda.' : 'No hay abastecimientos para mostrar.');
+    tabla('lista-cargas', ['Fecha (Bolivia)', 'ID', 'Placa', 'Categoría', 'Combustible', 'Cantidad', 'Monto (Bs)',
+      'Estación', 'Surtidor', 'Operador', 'Propietario registrado', 'Estado', 'Despacho'],
+      datos.map(c => [fechaVisible(c.fecha), c.id, c.placa, c.categoria, c.combustible,
+        `${formato.format(c.cantidad)} ${c.unidad}`, c.monto_bs, c.estacion, c.surtidor,
+        c.trabajador || c.actor, c.propietario, insignia(c.estado), insignia(c.despacho)]),
+      'No hay abastecimientos para mostrar.',
+      i => abrirFicha(`Abastecimiento ${datos[i].id} · ${datos[i].placa}`, datos[i]));
     paginacion('pagina', 'anterior', 'siguiente', consulta.offset, datos.length);
     estado.textContent = datos.length ? `${datos.length} ${datos.length === 1 ? 'resultado' : 'resultados'} en esta página.` : '';
   } catch (error) {
@@ -231,46 +284,49 @@ async function cargarCargas(consulta = consultaCargas) {
   }
 }
 
-async function cargarAlertas(agregar = false) {
+async function cargarAlertas(agregar = false, consulta = consultaAlertas) {
   const solicitud = ++solicitudAlertas;
   const sesion = usuarioActivo;
   const offset = agregar ? offsetAlertas + paginaTamano : 0;
-  const parametros = new URLSearchParams({ offset, estado: el('estado').value });
+  const parametros = new URLSearchParams({ ...consulta, offset });
   const datos = await api(`alertas?${parametros}`);
   if (solicitud !== solicitudAlertas || sesion !== usuarioActivo) return;
   offsetAlertas = offset;
+  consultaAlertas = consulta;
   if (!agregar) cerrarDetalle();
   listaAlertas = agregar ? listaAlertas.concat(datos) : datos;
   el('alertas-mas').hidden = datos.length < paginaTamano;
-  tabla('lista-alertas', ['Placa', 'Regla', 'Nivel', 'Estado', 'Fecha (Bolivia)', 'Detalle'],
-    listaAlertas.map(a => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = 'Ver alerta';
-      button.setAttribute('aria-label', `Ver alerta ${a.id}`);
-      button.onclick = () => ejecutar(() => mostrarDetalle(a));
-      return [a.placa, a.regla, insignia(a.nivel), insignia(a.estado), fechaVisible(a.fecha), button];
-    }));
+  tabla('lista-alertas', ['Fecha (Bolivia)', 'ID', 'Tipo', 'Nivel', 'Estado', 'Placa', 'Estación', 'Analista', 'Días transcurridos'],
+    listaAlertas.map(a => [fechaVisible(a.fecha), a.id, a.tipo, insignia(a.nivel), insignia(a.estado),
+      a.placa, a.estacion, a.revisor, a.dias]), undefined, i => mostrarDetalle(listaAlertas[i]));
 }
 
 async function mostrarDetalle(alerta) {
   const solicitud = ++solicitudDetalle;
   const sesion = usuarioActivo;
-  const historial = await api(`alertas/${alerta.id}/historial`);
-  if (solicitud !== solicitudDetalle || sesion !== usuarioActivo || panelActivo !== 'alertas') return;
   alertaAbierta = alerta.id;
-  el('detalle').hidden = false;
   el('titulo-alerta').textContent = `Alerta ${alerta.id} · ${etiquetas[alerta.estado] ?? alerta.estado}`;
-  el('evidencia').textContent = [
-    `Operación ${alerta.operacion}`, alerta.placa, alerta.regla, alerta.evidencia, alerta.origen,
-  ].filter(Boolean).join(' · ');
+  el('evidencia').replaceChildren(fichaDetalle(alerta));
+  el('error-alerta').textContent = '';
+  el('historial').textContent = 'Cargando historial…';
   el('revision').reset();
   const permitidas = transiciones[alerta.estado] ?? [];
   el('revision').hidden = !puedeRevisar() || !permitidas.length;
   el('decision').replaceChildren(...permitidas.map(estado => new Option(etiquetas[estado] ?? estado, estado)));
-  tabla('historial', ['Fecha (Bolivia)', 'Usuario', 'Estado', 'Observación'],
-    historial.map(h => [fechaVisible(h.fecha), h.actor, insignia(h.estado), h.nota]));
+  if (!el('detalle').open) el('detalle').showModal();
   el('titulo-alerta').focus();
+  const vigente = () => solicitud === solicitudDetalle && sesion === usuarioActivo && el('detalle').open;
+  try {
+    const historial = await api(`alertas/${alerta.id}/historial`);
+    if (vigente()) tabla('historial', ['Fecha (Bolivia)', 'Usuario', 'Estado', 'Observación'],
+      historial.map(h => [fechaVisible(h.fecha), h.actor, insignia(h.estado), h.nota]),
+      'Sin cambios de estado registrados.', i => {
+        const h = historial[i];
+        abrirFicha('Detalle de la revisión', { fecha: h.fecha, usuario: h.actor, estado: h.estado, nota: h.nota });
+      });
+  } catch (error) {
+    if (vigente()) el('historial').textContent = error.message;
+  }
 }
 
 async function cargarDashboard() {
@@ -332,11 +388,11 @@ function accionEstadoCuenta(fila) {
     try {
       await api(`usuarios/${id}/estado`, { method: 'PATCH', body: JSON.stringify({ estado }) });
       guardado = true;
-      if (sesion !== usuarioActivo || el('recurso').value !== 'usuarios') return;
+      if (sesion !== usuarioActivo) return;
       mostrarEstadoCuenta(`La cuenta ${fila.usuario} quedó ${activar ? 'activa' : 'inactiva'}.`);
       if (panelActivo === 'directorio') await cargarDirectorio();
     } catch (error) {
-      if (sesion !== usuarioActivo || el('recurso').value !== 'usuarios') return;
+      if (sesion !== usuarioActivo) return;
       mostrarEstadoCuenta(guardado
         ? 'Se guardó el cambio. Pulsa Actualizar datos para ver el estado nuevo.'
         : error.message, true);
@@ -347,21 +403,16 @@ function accionEstadoCuenta(fila) {
   return boton;
 }
 
-async function cargarDirectorio(offset = offsetDirectorio) {
+async function cargarDirectorio(offset = offsetDirectorio, consulta = consultaUsuarios) {
   const solicitud = ++solicitudDirectorio;
   const sesion = usuarioActivo;
-  const recurso = el('recurso').value;
-  const datos = await api(`directorio/${recurso}?offset=${offset}`);
+  const datos = await api(`directorio/usuarios?${new URLSearchParams({ ...consulta, offset })}`);
   if (solicitud !== solicitudDirectorio || sesion !== usuarioActivo) return;
   offsetDirectorio = offset;
-  const filas = datos.map(fila => {
-    if (recurso === 'usuarios') {
-      return [fila.usuario, fila.nombre, fila.rol, insignia(fila.estado), fila.estacion, accionEstadoCuenta(fila)];
-    }
-    if (recurso === 'propietarios') return [fila.nombre, formato.format(fila.vehiculos)];
-    return [fila.placa, fila.propietario, insignia(fila.estado)];
-  });
-  tabla('lista-directorio', directorios[recurso], filas);
+  consultaUsuarios = consulta;
+  const filas = datos.map(fila => [fila.usuario, fila.nombre, fila.rol, insignia(fila.estado), fila.estacion, accionEstadoCuenta(fila)]);
+  tabla('lista-directorio', ['Usuario', 'Nombre', 'Rol', 'Estado', 'Estación', 'Acción'], filas,
+    undefined, i => abrirFicha(`Usuario · ${datos[i].usuario}`, datos[i]));
   paginacion('directorio-pagina', 'directorio-anterior', 'directorio-siguiente', offset, datos.length);
 }
 
@@ -373,6 +424,7 @@ async function cargarPanel() {
       return cargarCargas();
     case 'alertas': return cargarAlertas();
     case 'directorio': return cargarDirectorio();
+    default: if (configAdmin[panelActivo]) return cargarAdmin(panelActivo);
   }
 }
 
@@ -382,10 +434,19 @@ async function iniciar() {
   usuarioActivo = cuenta;
   consultaCargas = { q: '', campo: 'todos', offset: 0 };
   offsetDirectorio = 0;
+  consultaAlertas = {};
+  consultaUsuarios = {};
+  for (const [id, estado] of Object.entries(estadosAdmin)) {
+    Object.assign(estado, { consulta: {}, offset: 0, filas: [] });
+    el('filtros-' + id).reset();
+    el('lista-' + id).replaceChildren();
+  }
   el('filtros-cargas').reset();
   el('registro').reset();
-  el('estado').value = '';
-  el('recurso').value = 'usuarios';
+  el('filtros-alertas').reset();
+  el('filtros-usuarios').reset();
+  el('analisis-dashboard').hidden = cuenta.rol !== 'administrador';
+  el('campos-cargas').hidden = cuenta.rol !== 'administrador';
   mostrarEstadoCuenta();
   el('acceso').hidden = true;
   el('aplicacion').hidden = false;
@@ -424,6 +485,7 @@ function submit(id, action) {
       await action(new FormData(event.currentTarget));
     } catch (error) {
       if (id === 'login' && el('aplicacion').hidden) el('error-acceso').textContent = error.message;
+      else if (id === 'revision' && el('detalle').open) el('error-alerta').textContent = error.message;
       else mensaje(error.message, true);
     } finally {
       button.disabled = false;
@@ -437,9 +499,11 @@ submit('login', async data => {
   el('error-acceso').textContent = '';
   await iniciar();
 });
-submit('filtros-cargas', async data => {
-  await cargarCargas({ q: data.get('q').trim(), campo: data.get('campo'), offset: 0 });
+submit('filtros-cargas', async () => {
+  await cargarCargas({ ...valoresFiltro(el('filtros-cargas')), offset: 0 });
 });
+submit('filtros-alertas', () => cargarAlertas(false, valoresFiltro(el('filtros-alertas'))));
+submit('filtros-usuarios', () => cargarDirectorio(0, valoresFiltro(el('filtros-usuarios'))));
 submit('registro', async data => {
   const [surtidor, precio] = data.get('oferta').split(':').map(Number);
   const result = await api('cargas', {
@@ -452,9 +516,13 @@ submit('registro', async data => {
   await ejecutar(() => cargarCargas({ q: '', campo: 'todos', offset: 0 }));
 });
 submit('revision', async data => {
-  await api(`alertas/${alertaAbierta}/revision`, {
+  const id = alertaAbierta;
+  const sesion = usuarioActivo;
+  el('error-alerta').textContent = '';
+  await api(`alertas/${id}/revision`, {
     method: 'POST', body: JSON.stringify({ estado: data.get('decision'), observacion: data.get('observacion') }),
   });
+  if (usuarioActivo !== sesion) return;
   mensaje('La revisión se guardó en Oracle.');
   cerrarDetalle();
   await ejecutar(() => cargarAlertas());
@@ -480,14 +548,21 @@ el('limpiar-cargas').onclick = () => ejecutar(async () => {
 });
 el('anterior').onclick = () => ejecutar(() => cargarCargas({ ...consultaCargas, offset: Math.max(0, consultaCargas.offset - paginaTamano) }));
 el('siguiente').onclick = () => ejecutar(() => cargarCargas({ ...consultaCargas, offset: consultaCargas.offset + paginaTamano }));
-el('estado').onchange = () => ejecutar(() => cargarAlertas());
+el('cerrar-alerta').onclick = cerrarDetalle;
+el('detalle').addEventListener('cancel', event => { event.preventDefault(); cerrarDetalle(); });
+el('limpiar-alertas').onclick = () => ejecutar(() => {
+  el('filtros-alertas').reset();
+  return cargarAlertas(false, {});
+});
 el('alertas-mas').onclick = () => ejecutar(() => cargarAlertas(true));
-el('recurso').onchange = () => ejecutar(() => {
+el('limpiar-usuarios').onclick = () => ejecutar(() => {
   mostrarEstadoCuenta();
-  return cargarDirectorio(0);
+  el('filtros-usuarios').reset();
+  return cargarDirectorio(0, {});
 });
 el('directorio-anterior').onclick = () => ejecutar(() => cargarDirectorio(Math.max(0, offsetDirectorio - paginaTamano)));
 el('directorio-siguiente').onclick = () => ejecutar(() => cargarDirectorio(offsetDirectorio + paginaTamano));
+prepararAdmin();
 document.querySelectorAll('[data-panel]').forEach(button => {
   button.onclick = () => ejecutar(() => mostrarPanel(button.dataset.panel, true));
 });

@@ -1,0 +1,360 @@
+const nombresCampos = {
+  id: 'ID', fecha: 'Fecha y hora (Bolivia)', dia: 'Día (Bolivia)', nombre: 'Nombre',
+  descripcion: 'Descripción', categoria_regla: 'Categoría de regla',
+  estado: 'Estado', codigo: 'Código ANH', estacion: 'Estación', surtidor: 'Surtidor',
+  surtidores: 'Surtidores', departamento: 'Departamento', municipio: 'Municipio',
+  direccion: 'Dirección', latitud: 'Latitud', longitud: 'Longitud', placa: 'Placa',
+  marca: 'Marca', modelo: 'Modelo', anio: 'Año', categoria: 'Categoría', uso: 'Tipo de uso',
+  combustible: 'Combustible', cilindrada: 'Cilindrada (cc)', capacidad: 'Capacidad (L)',
+  propietario: 'Propietario', documento: 'CI', telefono: 'Teléfono', email: 'Correo',
+  vehiculos: 'Vehículos', placas: 'Placas vinculadas', volumen: 'Volumen acumulado',
+  titular_desde: 'Titular desde', titular_hasta: 'Titular hasta', inscripcion: 'Inscripción RUAT',
+  usuario: 'Usuario', rol: 'Rol', objeto: 'Qué se modificó', operacion: 'Operación', registro: 'ID del registro',
+  rol_actual: 'Rol actual', tabla_oracle: 'Tabla de Oracle',
+  anterior: 'Valor anterior', nuevo: 'Valor nuevo', regla: 'Regla', tipo: 'Tipo',
+  dias: 'Días transcurridos', nivel: 'Nivel', revisor: 'Analista', fecha_revision: 'Fecha de revisión',
+  evidencia: 'Evidencia', origen: 'Origen de la evidencia', unidad: 'Unidad',
+  valor_observado: 'Valor observado', valor_umbral_aplicado: 'Umbral aplicado',
+  inicio_ventana: 'Inicio de la evaluación', fin_ventana: 'Fin de la evaluación',
+  observacion_revision: 'Observación de revisión', id_referencia: 'ID de referencia',
+  tarifa: 'Tarifa', precio_bs: 'Precio unitario (Bs)', precio_usd: 'Precio unitario (USD)',
+  monto_bs: 'Monto (Bs)', cantidad: 'Cantidad', despacho: 'Despacho', actor: 'Cuenta del operador',
+  trabajador: 'Operador', codigo_estacion: 'Código de estación', id_detalle: 'ID del detalle',
+  origen_capacidad: 'Origen de la capacidad', vigente_desde: 'Vigente desde',
+  vigente_hasta: 'Vigente hasta', vigencia: 'Vigencia', desde: 'Desde', hasta: 'Hasta',
+  periodo: 'Período', alcance: 'Categoría / alcance', umbral: 'Valor límite',
+  tipo_limite: 'Tipo de límite', accion: 'Acción', version: 'Versión',
+  creador: 'Creada por', regla_anterior: 'Regla anterior', real: 'Cantidad despachada',
+  real_comparable: 'Real con referencia', esperado: 'Esperado', sin_referencia: 'Real sin referencia',
+  ventanas: 'Ventanas con referencia', q: 'Texto de búsqueda', nota: 'Observación',
+};
+const etiquetaCampo = campo => nombresCampos[campo] ??
+  campo.replaceAll('_', ' ').replace(/^./, letra => letra.toUpperCase());
+const campos = texto => texto.split(' ');
+const configAdmin = {
+  estaciones: ['Estaciones', 'q departamento municipio estado combustible', 'id codigo nombre departamento municipio surtidores combustible estado', 'Nombre o código ANH'],
+  vehiculos: ['Vehículos', 'q categoria combustible cilindrada propietario estado', 'placa marca modelo anio categoria combustible cilindrada capacidad propietario estado', 'Placa, marca, modelo o propietario'],
+  propietarios: ['Propietarios', 'q', 'propietario documento telefono vehiculos volumen estado', 'Ej. María Pérez o 1234567'],
+  reportes: ['Reportes', 'desde hasta combustible categoria estacion', 'dia cilindrada combustible unidad real vehiculos'],
+  auditoria: ['Auditoría', 'q desde hasta usuario objeto operacion', 'fecha usuario rol_actual objeto operacion anterior nuevo', 'Ej. Usuarios, ACTIVO o UPDATE'],
+  reglas: ['Reglas', 'q tipo combustible alcance estado vigencia fecha', 'id descripcion tipo combustible alcance umbral periodo vigente_desde vigente_hasta vigencia', 'Identificador, descripción o tipo de regla'],
+  precios: ['Precios', 'q combustible tarifa vigencia fecha', 'id combustible tarifa precio_bs unidad vigente_desde vigente_hasta vigencia', 'Combustible o tarifa'],
+};
+const estadosAdmin = {};
+const intervaloCampos = new Set(['desde', 'hasta', 'fecha']);
+const camposInsignia = new Set(['estado', 'vigencia', 'despacho', 'nivel']);
+const estadosFiltro = {
+  estaciones: ['ACTIVA', 'INACTIVA'],
+  vehiculos: ['ACTIVO', 'INACTIVO', 'BLOQUEADO'],
+  reglas: ['ACTIVA', 'INACTIVA'],
+};
+const rotulosInforme = {
+  cilindrada: 'Consumo diario por cilindrada',
+  esperado: 'Consumo real frente al esperado por categoría',
+};
+
+function filtroCampo(campo, placeholder, modulo) {
+  const label = document.createElement('label');
+  const etiquetasModulo = {
+    propietarios: { q: 'Nombre o CI' },
+    reportes: { categoria: 'Nivel' },
+    auditoria: { q: 'Buscar en los cambios', usuario: 'Cuenta que hizo el cambio' },
+  };
+  label.textContent = etiquetasModulo[modulo]?.[campo] ??
+    (campo === 'fecha' ? 'Vigente en la fecha' : etiquetaCampo(campo));
+  const opciones = {
+    estado: estadosFiltro[modulo],
+    vigencia: ['VIGENTE', 'PROGRAMADA', 'VENCIDA', ...(modulo === 'reglas' ? ['INACTIVA'] : [])],
+    nivel: ['BAJA', 'MEDIA', 'ALTA', 'CRITICA'],
+  }[campo];
+  if (opciones) {
+    const select = document.createElement('select');
+    select.name = campo;
+    select.append(new Option('Todos', ''), ...opciones.map(valor => new Option(etiquetas[valor] ?? valor, valor)));
+    label.append(select);
+    return label;
+  }
+  const input = document.createElement('input');
+  input.name = campo;
+  input.maxLength = 120;
+  input.type = intervaloCampos.has(campo) ? 'datetime-local'
+    : ['cilindrada', 'dias'].includes(campo) ? 'number' : 'search';
+  if (input.type === 'number') input.min = 0;
+  if (placeholder) input.placeholder = placeholder;
+  label.append(input);
+  const ayuda = campo === 'dias'
+    ? 'Busca una cantidad exacta de días desde la alerta. El conteo se detiene al atenderla o descartarla.'
+    : modulo === 'reportes' && campo === 'categoria' ? 'Filtra por categoría vehicular.'
+    : modulo === 'auditoria' && campo === 'objeto' ? 'Ej. usuarios, reglas o precios.' : '';
+  if (ayuda) {
+    const texto = document.createElement('small');
+    texto.textContent = ayuda;
+    label.append(texto);
+  }
+  return label;
+}
+
+function valoresFiltro(form) {
+  return Object.fromEntries([...new FormData(form)]
+    .map(([clave, valor]) => [clave, valor.trim()]).filter(([, valor]) => valor));
+}
+
+function valorDetalle(campo, valor) {
+  if (valor === undefined || valor === null || valor === '') return '—';
+  if (camposInsignia.has(campo)) return insignia(valor);
+  if (typeof valor === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(valor)) return valor.replace('T', ' ');
+  if (typeof valor === 'number' && !Number.isInteger(valor)) {
+    return new Intl.NumberFormat('es-BO', { maximumFractionDigits: 8 }).format(valor);
+  }
+  return String(valor);
+}
+
+function fichaDetalle(datos) {
+  const dl = document.createElement('dl');
+  dl.className = 'detail-grid';
+  for (const [clave, valor] of Object.entries(datos)) {
+    const grupo = document.createElement('div');
+    if (String(valor ?? '').length > 100) grupo.className = 'detail-long';
+    const dt = document.createElement('dt');
+    dt.textContent = etiquetaCampo(clave);
+    const dd = document.createElement('dd');
+    dd.append(valor instanceof Node ? valor.cloneNode(true) : valorDetalle(clave, valor));
+    grupo.append(dt, dd);
+    dl.append(grupo);
+  }
+  return dl;
+}
+
+function abrirFicha(titulo, datos, acciones = []) {
+  const dialog = el('detalle-fila');
+  el('titulo-fila').textContent = titulo;
+  const contenido = el('contenido-fila');
+  contenido.replaceChildren(...(datos ? [fichaDetalle(datos)] : []), ...acciones);
+  if (!dialog.open) dialog.showModal();
+  el('titulo-fila').focus();
+}
+
+function botonAdmin(texto, accion) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = texto;
+  button.onclick = accion;
+  return button;
+}
+
+function prepararAdmin() {
+  for (const [id, [titulo, filtros, , placeholder]] of Object.entries(configAdmin)) {
+    const section = document.createElement('section');
+    section.id = id;
+    section.hidden = true;
+    section.setAttribute('aria-labelledby', 'titulo-' + id);
+    section.innerHTML = `<div class="section-head"><h1 id="titulo-${id}" tabindex="-1">${titulo}</h1></div>
+      <article class="card">
+        <form id="filtros-${id}"><div class="fields"></div><div class="filter-actions">
+          <button type="submit" class="primary">Buscar</button><button type="button" id="limpiar-${id}">Limpiar</button>
+        </div></form>
+        <p id="nota-${id}" class="muted"></p>
+        <p id="estado-${id}" role="status"></p><div id="lista-${id}"></div>
+        <div class="pagination"><button type="button" id="anterior-${id}">Anterior</button>
+        <span id="pagina-${id}" aria-live="polite"></span><button type="button" id="siguiente-${id}">Siguiente</button></div>
+      </article>`;
+    el('alertas').parentNode.append(section);
+    const form = el('filtros-' + id);
+    form.querySelector('.fields').append(...campos(filtros).map(campo => filtroCampo(campo, campo === 'q' ? placeholder : '', id)));
+    estadosAdmin[id] = { consulta: {}, offset: 0, solicitud: 0, filas: [] };
+    submit(form.id, () => cargarAdmin(id, valoresFiltro(form), 0));
+    el('limpiar-' + id).onclick = () => ejecutar(() => {
+      const vista = form.elements.vista?.value;
+      form.reset();
+      if (vista) form.elements.vista.value = vista;
+      return cargarAdmin(id, valoresFiltro(form), 0);
+    });
+    for (const [boton, delta] of [['anterior', -paginaTamano], ['siguiente', paginaTamano]]) {
+      el(boton + '-' + id).onclick = () => ejecutar(() => cargarAdmin(id, estadosAdmin[id].consulta,
+        Math.max(0, estadosAdmin[id].offset + delta)));
+    }
+    const acciones = form.querySelector('.filter-actions');
+    if (['reglas', 'precios'].includes(id)) {
+      const nuevo = { reglas: 'Crear regla', precios: 'Registrar precio' }[id];
+      acciones.append(botonAdmin(nuevo, () => ejecutar(() => editarAdmin(id))));
+    }
+    if (id === 'reportes') {
+      const label = document.createElement('label');
+      label.textContent = 'Informe';
+      const vista = document.createElement('select');
+      vista.name = 'vista';
+      vista.append(...Object.entries(rotulosInforme).map(([clave, titulo]) => new Option(titulo, clave)));
+      label.append(vista);
+      form.querySelector('.fields').prepend(label);
+      acciones.append(botonAdmin('Exportar página CSV', exportarInforme));
+    }
+  }
+  el('campos-cargas').append(...campos('desde hasta combustible categoria estado').map(c => filtroCampo(c)));
+  el('campos-alertas').append(...campos('q desde hasta tipo nivel placa estacion revisor dias').map(c => filtroCampo(c)));
+  el('cerrar-fila').onclick = () => el('detalle-fila').close();
+  document.querySelectorAll('[data-informe]').forEach(button => {
+    button.onclick = () => ejecutar(() => {
+      const form = el('filtros-reportes');
+      form.elements.vista.value = button.dataset.informe;
+      estadosAdmin.reportes.consulta = valoresFiltro(form);
+      estadosAdmin.reportes.offset = 0;
+      return mostrarPanel('reportes', true);
+    });
+  });
+}
+
+async function cargarAdmin(id, consulta = estadosAdmin[id].consulta, offset = estadosAdmin[id].offset) {
+  const estado = estadosAdmin[id];
+  const solicitud = ++estado.solicitud;
+  const sesion = usuarioActivo;
+  const [titulo, , columnas] = configAdmin[id];
+  const { vista = 'cilindrada', ...filtros } = consulta;
+  const path = id === 'reportes' ? 'reportes/' + vista : 'listados/' + id;
+  const aviso = el('estado-' + id);
+  aviso.textContent = 'Cargando…';
+  try {
+    const filas = await api(`admin/${path}?${new URLSearchParams({ ...filtros, offset })}`);
+    if (solicitud !== estado.solicitud || usuarioActivo !== sesion) return;
+    const claves = campos(id === 'reportes' && vista === 'esperado'
+      ? 'categoria combustible unidad real real_comparable esperado sin_referencia ventanas' : columnas);
+    Object.assign(estado, { consulta, offset, filas, claves });
+    el('nota-' + id).textContent = id === 'reportes' && vista === 'esperado'
+      ? 'El esperado suma una referencia por vehículo y ventana con cargas filtradas. Las ventanas parciales conservan el valor completo de referencia.'
+      : '';
+    const editar = ['reglas', 'precios', 'estaciones', 'vehiculos'].includes(id);
+    tabla('lista-' + id, [...claves.map(etiquetaCampo), ...(editar ? ['Acciones'] : [])], filas.map(fila => [
+      ...claves.map(clave => ['anterior', 'nuevo'].includes(clave) && fila[clave]?.length > 55
+        ? fila[clave].slice(0, 55) + '…' : valorDetalle(clave, fila[clave])),
+      ...(editar ? [accionFilaAdmin(id, fila)] : []),
+    ]), undefined, posicion => {
+      const fila = filas[posicion];
+      abrirFicha(`${titulo} · ${fila.id ?? fila.placa ?? fila.codigo ?? fila.nombre ?? fila.categoria ?? fila.dia?.slice(0, 10)}`,
+        Object.fromEntries(Object.entries(fila).filter(([clave]) => !['id_tipo_regla', 'id_tipo_periodo',
+          'id_tipo_vehiculo', 'id_tipo_tarifa', 'id_combustible', 'combustibles_asociados'].includes(clave))),
+        [...(editar ? [accionFilaAdmin(id, fila)] : []),
+          ...(id === 'reglas'
+            ? [botonAdmin('Nueva versión', () => ejecutar(() => editarAdmin(id, fila, true)))] : [])]);
+    });
+    paginacion('pagina-' + id, 'anterior-' + id, 'siguiente-' + id, offset, filas.length);
+  } finally {
+    if (solicitud === estado.solicitud && usuarioActivo === sesion) aviso.textContent = '';
+  }
+}
+
+function accionFilaAdmin(id, fila) {
+  if (id === 'precios' && fila.vigencia === 'VENCIDA') return 'Histórico';
+  const etiqueta = { reglas: 'Editar', precios: 'Reemplazar' }[id];
+  if (etiqueta) return botonAdmin(etiqueta, () => ejecutar(() => editarAdmin(id, fila)));
+  const estados = id === 'estaciones' ? ['ACTIVA', 'INACTIVA'] : ['ACTIVO', 'INACTIVO'];
+  if (!estados.includes(fila.estado)) return '—';
+  const activo = fila.estado === estados[0];
+  return botonAdmin(activo ? 'Desactivar' : 'Activar', () => ejecutar(async () => {
+    if (!confirm(`¿${activo ? 'Desactivar' : 'Activar'} este registro?`)) return;
+    await api(`admin/${id}/${fila.id}/estado?estado=${estados[Number(activo)]}`, { method: 'PATCH' });
+    el('detalle-fila').close();
+    await cargarAdmin(id);
+  }));
+}
+
+function exportarInforme() {
+  const { filas, claves, consulta } = estadosAdmin.reportes;
+  if (!filas.length) return;
+  const csv = valor => {
+    const texto = String(valor ?? '');
+    const seguro = typeof valor === 'string' && /^[\s]*[=+\-@]/.test(texto) ? "'" + texto : texto;
+    return '"' + seguro.replaceAll('"', '""') + '"';
+  };
+  const blob = new Blob(['\uFEFF', [claves.map(etiquetaCampo), ...filas.map(fila => claves.map(clave => fila[clave]))]
+    .map(fila => fila.map(csv).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = (consulta.vista ?? 'cilindrada') + '.csv';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function editarAdmin(id, fila, versionar = false) {
+  const sesion = usuarioActivo;
+  const panel = panelActivo;
+  const opciones = await api('admin/opciones');
+  if (sesion !== usuarioActivo || panel !== panelActivo) return;
+  const form = document.createElement('form');
+  const grid = document.createElement('div');
+  grid.className = 'fields';
+  const campo = (clave, tipo, valor, { requerido = true, max, step, lista, label = etiquetaCampo(clave) } = {}) => {
+    const group = document.createElement('label');
+    group.textContent = label;
+    const input = document.createElement(tipo === 'select' ? tipo : 'input');
+    input.name = clave;
+    input.required = requerido;
+    if (input instanceof HTMLInputElement) {
+      input.type = tipo;
+      if (step) input.step = step;
+    }
+    if (max) input.maxLength = max;
+    if (lista) input.append(new Option(requerido ? 'Selecciona' : 'Todos / sin valor', ''),
+      ...lista.map(o => new Option(o.nombre ?? o, o.id ?? o)));
+    if (tipo === 'datetime-local') input.step = 1;
+    input.value = valor ?? '';
+    group.append(input);
+    grid.append(group);
+  };
+  let endpoint = 'admin/' + id;
+  let method = 'POST';
+  const datetimeLocal = clave => fila?.[clave]?.slice(0, 19);
+  if (id === 'reglas') {
+    if (fila) { endpoint += '/' + fila.id; method = 'PUT'; }
+    campo('descripcion', 'text', fila?.descripcion, { max: 250, requerido: false });
+    campo('tipo', 'select', fila?.id_tipo_regla, { lista: opciones.tipo });
+    if (fila?.combustibles_asociados > 1) {
+      const resumen = document.createElement('p');
+      resumen.textContent = 'Combustibles asociados: ' + fila.combustible;
+      grid.append(resumen);
+    } else {
+      campo('combustible', 'select', fila?.id_combustible, { lista: opciones.combustible, requerido: false });
+    }
+    campo('categoria', 'select', fila?.id_tipo_vehiculo, { lista: opciones.categoria, requerido: false });
+    campo('periodo', 'select', fila?.id_tipo_periodo, { lista: opciones.periodo, requerido: false });
+    campo('umbral', 'number', fila?.umbral, { step: '.01' });
+    campo('tipo_limite', 'text', fila?.tipo_limite ?? 'INDIVIDUAL', { max: 10 });
+    campo('accion', 'text', fila?.accion, { max: 25 });
+    campo('estado', 'select', fila?.estado ?? 'ACTIVA', { lista: ['ACTIVA', 'INACTIVA'] });
+  } else {
+    campo('combustible', 'select', fila?.id_combustible, { lista: opciones.combustible });
+    campo('tarifa', 'select', fila?.id_tipo_tarifa, { lista: opciones.tarifa });
+    campo('precio_bs', 'number', fila?.precio_bs, { step: '.0001' });
+  }
+  campo('desde', 'datetime-local', id === 'reglas' && !versionar ? datetimeLocal('vigente_desde') : null);
+  campo('hasta', 'datetime-local', id === 'reglas' && !versionar ? datetimeLocal('vigente_hasta') : null, { requerido: false });
+  const error = document.createElement('p');
+  error.className = 'error';
+  error.setAttribute('role', 'status');
+  const guardar = document.createElement('button');
+  guardar.type = 'submit';
+  guardar.className = 'primary';
+  guardar.textContent = 'Guardar';
+  form.append(grid, error, guardar);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (guardar.disabled) return;
+    guardar.disabled = true;
+    error.textContent = '';
+    const body = valoresFiltro(form);
+    if (versionar) body.versionar = true;
+    if (id === 'precios' && fila) body.reemplaza = fila.id;
+    try {
+      const resultado = await api(endpoint, { method, body: JSON.stringify(body) });
+      if (usuarioActivo !== sesion) return;
+      if (form.isConnected) el('detalle-fila').close();
+      mensaje(resultado.mensaje);
+      if (panelActivo === panel) await ejecutar(() => cargarAdmin(id));
+    } catch (e) {
+      error.textContent = e.message;
+    } finally {
+      guardar.disabled = false;
+    }
+  };
+  abrirFicha(({ reglas: versionar ? 'Nueva versión de regla' : fila ? 'Editar regla' : 'Crear regla',
+    precios: fila ? 'Reemplazar precio' : 'Registrar precio' })[id], null, [form]);
+}

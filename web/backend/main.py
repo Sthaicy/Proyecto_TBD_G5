@@ -3,6 +3,7 @@ import os
 import secrets
 import time
 from contextlib import asynccontextmanager
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from threading import RLock
@@ -15,6 +16,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from . import db
+from .admin import fechas, filtros, listar, router as admin_router
 from .security import ROLES, TRANSITIONS, hash_password, verify_password
 
 log = logging.getLogger('fuel')
@@ -53,6 +55,9 @@ async def request_guard(request, call_next):
     response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
     if request.url.path.startswith('/api/'):
         response.headers['Cache-Control'] = 'no-store'
+    elif request.url.path == '/' or request.url.path.endswith(('.html', '.js', '.css')):
+        # Revalidate the page and its assets together after a frontend update.
+        response.headers['Cache-Control'] = 'no-cache'
     return response
 
 
@@ -204,9 +209,14 @@ DIRECTORIO_SQL = {
 
 @app.get('/api/directorio/{recurso}')
 def directorio(recurso: Literal['usuarios', 'propietarios', 'vehiculos'],
-              offset: int = Query(0, ge=0), account=Depends(user)):
+              offset: int = Query(0, ge=0), q: Annotated[str, Query(max_length=120)] = '',
+              account=Depends(user)):
     allowed(account, 'administrador')
     with db.connection() as conn:
+        if recurso == 'usuarios' and q.strip():
+            sql = DIRECTORIO_SQL[recurso].split('ORDER BY', 1)[0]
+            condiciones, valores = filtros({'q': q}, 'usuario,nombre,rol,estacion', '')
+            return listar(conn, sql, condiciones, valores, 'LOWER(usuario),id_usuario', offset)
         return db.rows(conn, DIRECTORIO_SQL[recurso], offset=offset)
 
 
@@ -294,9 +304,22 @@ def cargas(
     account=Depends(user),
     q: Annotated[str, Query(max_length=120)] = '',
     campo: Literal['todos', 'placa', 'propietario', 'estacion', 'trabajador'] = 'todos',
+    desde: datetime | None = None, hasta: datetime | None = None,
+    combustible: str = '', categoria: str = '', estado: str = '',
 ):
     filtros = []
     parametros = {'offset': offset}
+    rango, valores = fechas(desde, hasta, 't.fecha_hora')
+    filtros.extend(rango)
+    parametros.update(valores)
+    for campo_extra, columna, valor in (
+        ('combustible', 'c.nombre', combustible), ('categoria', 'tv.nombre', categoria),
+        ('estado', 't.estado', estado),
+    ):
+        if valor.strip():
+            filtros.append(f'UPPER({columna})=UPPER(:estado)' if campo_extra == 'estado'
+                           else f'INSTR(UPPER({columna}),UPPER(:{campo_extra}))>0')
+            parametros[campo_extra] = valor.strip()
     if account['rol'] == 'operador':
         filtros.append('s.id_estacion=:station')
         parametros['station'] = account['estacion']
@@ -327,10 +350,16 @@ def cargas(
     with db.connection() as conn:
         return db.rows(conn, f'''SELECT t.id_transaccion id,p.nombres||' '||p.apellidos propietario,
             v.placa,d.cantidad,um.simbolo unidad,t.estado_despacho despacho,u.username actor,
-            t.fecha_hora fecha,e.nombre estacion,trabajador.nombres||' '||trabajador.apellidos trabajador
+            t.fecha_hora fecha,e.nombre estacion,trabajador.nombres||' '||trabajador.apellidos trabajador,
+            d.id_detalle,c.nombre combustible,tt.codigo tarifa, d.precio_unitario_bs precio_bs,d.monto_bs,
+            t.estado,s.codigo surtidor,e.codigo_anh codigo_estacion,tv.nombre categoria,
+            cv.capacidad_aplicada_lt capacidad,cv.origen_capacidad
             FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
             JOIN vehiculo v ON v.id_vehiculo=cv.id_vehiculo JOIN persona p ON p.id_persona=t.id_persona
+            JOIN ficha_aduana f ON f.id_ficha=v.id_ficha
+            JOIN tipo_vehiculo tv ON tv.id_tipo_vehiculo=f.id_tipo_vehiculo
             JOIN detalle_transaccion d ON d.id_transaccion=t.id_transaccion
+            JOIN tipo_tarifa tt ON tt.id_tipo_tarifa=d.id_tipo_tarifa
             JOIN combustible c ON c.id_combustible=d.id_combustible
             JOIN unidad_medida um ON um.id_unidad=c.id_unidad
             JOIN usuario_sistema u ON u.id_usuario=t.id_usuario
@@ -343,13 +372,13 @@ def cargas(
 
 @app.post('/api/cargas', status_code=201)
 def registrar(data: Carga, account=Depends(user)):
-    allowed(account, 'operador', 'administrador')
+    allowed(account, 'operador')
     with db.connection() as conn:
         # The database validates the pump/fuel context again when inserting.
         with conn.cursor() as cur:
             cur.execute('SELECT id_estacion FROM surtidor WHERE id_surtidor=:id', id=data.surtidor)
             station = cur.fetchone()
-            if not station or (account['rol']=='operador' and (account['estacion'] is None or station[0]!=account['estacion'])):
+            if not station or account['estacion'] is None or station[0] != account['estacion']:
                 raise HTTPException(403, 'Surtidor no autorizado para tu estación.')
             context = db.rows(conn, '''SELECT s.id_combustible combustible,pc.id_tipo_tarifa tarifa,pc.precio_bs,
                 rr.id_persona persona FROM surtidor s JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
@@ -380,18 +409,33 @@ def registrar(data: Carga, account=Depends(user)):
 
 
 @app.get('/api/alertas')
-def alertas(offset: int = Query(0, ge=0), estado: str = '', account=Depends(user)):
+def alertas(request: Request, offset: int = Query(0, ge=0), estado: str = '',
+            desde: datetime | None = None, hasta: datetime | None = None, account=Depends(user)):
     allowed(account, 'supervisor', 'analista', 'administrador')
     if estado and estado not in TRANSITIONS:
         raise HTTPException(422, 'Estado inválido.')
+    condiciones, valores = filtros(request.query_params, 'id,placa,regla,estacion,revisor',
+                                   'tipo,nivel,placa,estacion,revisor,dias')
+    rango, limites = fechas(desde, hasta)
+    if estado:
+        condiciones.append('estado=:estado')
+        valores['estado'] = estado
     with db.connection() as conn:
-        return db.rows(conn, '''SELECT a.id_alerta id,a.id_transaccion operacion,a.estado,a.nivel,a.detalle evidencia,
-            r.descripcion regla,tr.codigo tipo,a.fecha,v.placa,a.origen_evidencia origen
+        return listar(conn, '''SELECT a.id_alerta id,a.id_transaccion operacion,a.estado,a.nivel,a.detalle evidencia,
+            r.descripcion regla,tr.codigo tipo,a.fecha,v.placa,a.origen_evidencia origen,e.nombre estacion,
+            u.username revisor,a.fecha_revision,a.observacion_revision,a.valor_observado,a.valor_umbral_aplicado,
+            um.simbolo unidad,a.inicio_ventana,a.fin_ventana,a.id_referencia,
+            GREATEST(0,TRUNC(CAST(CASE WHEN a.estado IN ('ATENDIDA','DESCARTADA')
+              THEN NVL(a.fecha_revision,LOCALTIMESTAMP) ELSE LOCALTIMESTAMP END AS DATE)-CAST(a.fecha AS DATE))) dias
             FROM alerta a JOIN regla r ON r.id_regla=a.id_regla JOIN tipo_regla tr ON tr.id_tipo_regla=r.id_tipo_regla
-            LEFT JOIN vehiculo v ON v.id_vehiculo=a.id_vehiculo
-            WHERE (:estado IS NULL OR a.estado=:estado)
-            ORDER BY a.fecha DESC,a.id_alerta DESC OFFSET :offset ROWS FETCH NEXT 100 ROWS ONLY''',
-            estado=estado or None, offset=offset)
+            LEFT JOIN transaccion t ON t.id_transaccion=a.id_transaccion
+            LEFT JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
+            LEFT JOIN vehiculo v ON v.id_vehiculo=COALESCE(a.id_vehiculo,cv.id_vehiculo)
+            LEFT JOIN surtidor s ON s.id_surtidor=t.id_surtidor
+            LEFT JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
+            LEFT JOIN usuario_sistema u ON u.id_usuario=a.id_usuario_revisor
+            LEFT JOIN unidad_medida um ON um.id_unidad=a.id_unidad_evaluacion''',
+            condiciones + rango, {**valores, **limites}, 'fecha DESC,id DESC', offset)
 
 
 @app.get('/api/alertas/{id}/historial')
@@ -461,4 +505,5 @@ def dashboard(account=Depends(user)):
         'propietarios': [[r['nombre'],r['vehiculos'],r['volumen'],r['unidad']] for r in propietarios]}
 
 
+app.include_router(admin_router(user, allowed))
 app.mount('/', StaticFiles(directory=Path(__file__).resolve().parent.parent/'frontend', html=True), name='frontend')

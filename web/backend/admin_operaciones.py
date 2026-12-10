@@ -1,0 +1,279 @@
+from datetime import datetime
+from decimal import Decimal
+from typing import Literal
+
+import oracledb
+from fastapi import Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+
+from . import db
+from .admin import fechas, filtros, listar
+
+
+class Vigencia(BaseModel):
+    desde: datetime
+    hasta: datetime | None = None
+
+
+class Precio(Vigencia):
+    combustible: int = Field(gt=0)
+    tarifa: int = Field(gt=0)
+    precio_bs: Decimal = Field(gt=0, max_digits=10, decimal_places=4)
+    reemplaza: int | None = Field(default=None, gt=0)
+
+
+class Regla(Vigencia):
+    descripcion: str | None = Field(default=None, max_length=250)
+    tipo: int = Field(gt=0)
+    combustible: int | None = Field(default=None, gt=0)
+    categoria: int | None = Field(default=None, gt=0)
+    periodo: int | None = Field(default=None, gt=0)
+    umbral: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
+    tipo_limite: str = Field(min_length=1, max_length=10)
+    accion: str = Field(min_length=1, max_length=25)
+    estado: Literal['ACTIVA', 'INACTIVA']
+    versionar: bool = False
+
+
+def validar_intervalo(data):
+    fechas(data.desde, data.hasta)
+    if data.desde == data.hasta:
+        raise HTTPException(422, 'La vigencia final debe ser posterior a la inicial.')
+
+
+SOLAPE = '''(vigente_hasta IS NULL OR vigente_hasta>:desde)
+    AND (:hasta IS NULL OR vigente_desde<:hasta)'''
+
+BASE_REPORTE = """
+    SELECT t.fecha_hora fecha,cv.id_vehiculo,d.id_combustible,v.id_tipo_uso,f.id_tipo_vehiculo,
+        tv.nombre categoria,f.cilindrada_cc cilindrada,c.nombre combustible,e.nombre estacion,
+        um.simbolo unidad,d.cantidad
+    FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
+    JOIN vehiculo v ON v.id_vehiculo=cv.id_vehiculo JOIN ficha_aduana f ON f.id_ficha=v.id_ficha
+    JOIN tipo_vehiculo tv ON tv.id_tipo_vehiculo=f.id_tipo_vehiculo
+    JOIN detalle_transaccion d ON d.id_transaccion=t.id_transaccion
+    JOIN combustible c ON c.id_combustible=d.id_combustible JOIN unidad_medida um ON um.id_unidad=c.id_unidad
+    JOIN surtidor s ON s.id_surtidor=t.id_surtidor JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
+    WHERE t.estado_despacho='DESPACHADA'
+"""
+
+
+def error_escritura(exc):
+    if getattr(exc.args[0], 'code', None) in {2291, 20011, 20114, 20116}:
+        raise HTTPException(409, 'Revisa los identificadores y la vigencia. El historial puede impedir el cambio.') from exc
+
+
+def guardar(conn, sql, **params):
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            return cur.rowcount
+    except oracledb.Error as exc:
+        error_escritura(exc)
+        raise
+
+
+def insertar_id(conn, sql, **params):
+    try:
+        with conn.cursor() as cur:
+            nuevo = cur.var(oracledb.NUMBER)
+            cur.execute(sql, **params, nuevo=nuevo)
+            return int(nuevo.getvalue()[0])
+    except oracledb.Error as exc:
+        error_escritura(exc)
+        raise
+
+
+def auditar(conn, account, tabla, operacion, registro, nuevo, anterior=None):
+    guardar(conn, '''INSERT INTO auditoria(id_usuario,tabla,operacion,id_registro,valor_anterior,valor_nuevo,fecha_hora)
+        VALUES(:usuario,:tabla,:operacion,:registro,:anterior,:nuevo,LOCALTIMESTAMP)''',
+        usuario=account['id'], tabla=tabla, operacion=operacion, registro=str(registro),
+        anterior=anterior, nuevo=nuevo)
+
+
+def registrar_rutas(api, admin):
+    @api.patch('/{recurso}/{id_registro}/estado')
+    def cambiar_estado(recurso: Literal['estaciones', 'vehiculos'], id_registro: int,
+                       estado: Literal['ACTIVO', 'INACTIVO', 'ACTIVA', 'INACTIVA'], account=Depends(admin)):
+        tabla, pk, estados = (
+            ('estacion_servicio', 'id_estacion', {'ACTIVA', 'INACTIVA'}) if recurso == 'estaciones'
+            else ('vehiculo', 'id_vehiculo', {'ACTIVO', 'INACTIVO'})
+        )
+        if estado not in estados:
+            raise HTTPException(422, 'Estado inválido para este registro.')
+        with db.connection() as conn:
+            anterior = db.rows(conn, f'SELECT estado FROM {tabla} WHERE {pk}=:id FOR UPDATE', id=id_registro)
+            if not anterior:
+                raise HTTPException(404, 'Registro no encontrado.')
+            if anterior[0]['estado'] != estado:
+                guardar(conn, f'UPDATE {tabla} SET estado=:estado WHERE {pk}=:id', estado=estado, id=id_registro)
+                auditar(conn, account, tabla.upper(), 'UPDATE', id_registro, estado, anterior[0]['estado'])
+            conn.commit()
+        return {'mensaje': 'Estado actualizado.'}
+
+    @api.get('/opciones')
+    def opciones(account=Depends(admin)):
+        with db.connection() as conn:
+            return {
+                clave: db.rows(conn, f'SELECT {id_col} id,{label} nombre FROM {tabla} ORDER BY nombre')
+                for clave, tabla, id_col, label in (
+                    ('combustible', 'combustible', 'id_combustible', 'nombre'),
+                    ('tarifa', 'tipo_tarifa', 'id_tipo_tarifa', 'codigo'),
+                    ('tipo', 'tipo_regla', 'id_tipo_regla', 'codigo'),
+                    ('categoria', 'tipo_vehiculo', 'id_tipo_vehiculo', 'nombre'),
+                    ('periodo', 'tipo_periodo', 'id_tipo_periodo', 'nombre'),
+                )
+            }
+
+    @api.get('/reportes/{vista}')
+    def reporte(vista: Literal['cilindrada', 'esperado'], request: Request,
+                desde: datetime | None = None, hasta: datetime | None = None,
+                offset: int = Query(0, ge=0), account=Depends(admin)):
+        condiciones, valores = filtros(request.query_params, '', 'combustible,categoria,estacion')
+        rango, limites = fechas(desde, hasta)
+        where = ' AND '.join(condiciones + rango) or '1=1'
+        if vista == 'cilindrada':
+            consulta = '''SELECT TRUNC(fecha) dia,cilindrada,combustible,unidad,
+                SUM(cantidad) real,COUNT(DISTINCT id_vehiculo) vehiculos FROM cargas
+                GROUP BY TRUNC(fecha),cilindrada,combustible,unidad'''
+            orden = 'dia DESC,cilindrada,combustible,unidad'
+        else:
+            consulta = '''SELECT categoria,combustible,unidad,SUM(real) real,
+                SUM(CASE WHEN esperado IS NOT NULL THEN real END) real_comparable,
+                SUM(esperado) esperado,SUM(CASE WHEN esperado IS NULL THEN real ELSE 0 END) sin_referencia,
+                SUM(CASE WHEN esperado IS NOT NULL THEN 1 ELSE 0 END) ventanas
+                FROM (
+                    SELECT c.categoria,c.combustible,c.unidad, SUM(c.cantidad) real,r.cantidad_esperada esperado
+                    FROM cargas c LEFT JOIN referencia_consumo r ON r.id_tipo_vehiculo=c.id_tipo_vehiculo
+                        AND r.id_tipo_uso=c.id_tipo_uso AND r.id_combustible=c.id_combustible
+                        AND c.cilindrada BETWEEN r.cilindrada_desde AND r.cilindrada_hasta
+                        AND c.fecha>=r.vigente_desde AND (r.vigente_hasta IS NULL OR c.fecha<r.vigente_hasta)
+                    GROUP BY c.categoria,c.combustible,c.unidad,c.id_vehiculo,r.id_referencia,r.cantidad_esperada,
+                        FLOOR((CAST(c.fecha AS DATE)-r.vigente_desde)*1440/r.periodo_minutos)
+                ) GROUP BY categoria,combustible,unidad'''
+            orden = 'categoria,combustible,unidad'
+        with db.connection() as conn:
+            return listar(conn, f'WITH cargas AS (SELECT * FROM ({BASE_REPORTE}) WHERE {where}) {consulta}',
+                          [], {**valores, **limites}, orden, offset)
+
+    @api.post('/precios', status_code=201)
+    def precio(data: Precio, account=Depends(admin)):
+        validar_intervalo(data)
+        with db.connection() as conn:
+            if not db.rows(conn, 'SELECT id_combustible FROM combustible WHERE id_combustible=:id FOR UPDATE',
+                           id=data.combustible):
+                raise HTTPException(422, 'Combustible no encontrado.')
+            if data.reemplaza:
+                cambios = guardar(conn, '''UPDATE precio_combustible SET vigente_hasta=:desde
+                    WHERE id_precio=:id AND id_combustible=:comb AND id_tipo_tarifa=:tarifa
+                    AND vigente_desde<:desde AND (vigente_hasta IS NULL OR vigente_hasta>:desde)
+                    AND :desde>=CURRENT_DATE''',
+                    desde=data.desde, id=data.reemplaza, comb=data.combustible, tarifa=data.tarifa)
+                if cambios != 1:
+                    raise HTTPException(409, 'El reemplazo debe comenzar en el futuro dentro de la vigencia del precio original y usar su misma tarifa y combustible.')
+            if db.rows(conn, f'''SELECT id_precio FROM precio_combustible
+                WHERE id_combustible=:comb AND id_tipo_tarifa=:tarifa AND {SOLAPE}
+                FETCH FIRST 1 ROWS ONLY''', comb=data.combustible, tarifa=data.tarifa, desde=data.desde, hasta=data.hasta):
+                raise HTTPException(409, 'Ya existe un precio para ese combustible y tarifa en el intervalo.')
+            nuevo = insertar_id(conn, '''INSERT INTO precio_combustible(id_combustible,id_tipo_tarifa,precio_bs,vigente_desde,vigente_hasta)
+                VALUES(:comb,:tarifa,:valor,:desde,:hasta) RETURNING id_precio INTO :nuevo''',
+                comb=data.combustible, tarifa=data.tarifa, valor=data.precio_bs, desde=data.desde, hasta=data.hasta)
+            if data.reemplaza:
+                auditar(conn, account, 'PRECIO_COMBUSTIBLE', 'UPDATE', data.reemplaza, f'Fin de vigencia: {data.desde}')
+            auditar(conn, account, 'PRECIO_COMBUSTIBLE', 'INSERT', nuevo, f'{data.precio_bs} Bs desde {data.desde}')
+            conn.commit()
+        return {'mensaje': 'Precio guardado. La vigencia no tiene solapamientos.'}
+
+    @api.post('/reglas', status_code=201)
+    @api.put('/reglas/{id_regla}')
+    def regla(data: Regla, id_regla: int | None = None, account=Depends(admin)):
+        validar_intervalo(data)
+        descripcion = (data.descripcion or '').strip() or None
+        if not data.accion.strip() or not data.tipo_limite.strip():
+            raise HTTPException(422, 'Completa el tipo de límite y la acción.')
+        if data.versionar and id_regla is None:
+            raise HTTPException(422, 'Indica la regla que quieres reemplazar.')
+        params = dict(tipo=data.tipo, categoria=data.categoria, desde=data.desde, hasta=data.hasta)
+        with db.connection() as conn:
+            if not db.rows(conn, 'SELECT id_tipo_regla FROM tipo_regla WHERE id_tipo_regla=:id FOR UPDATE', id=data.tipo):
+                raise HTTPException(422, 'Tipo de regla no encontrado.')
+            alcance = dict(uso=None, departamento=None, zona=None)
+            original = None
+            if id_regla is not None:
+                registros = db.rows(conn, '''SELECT r.id_tipo_uso uso,r.id_departamento departamento,r.zona,r.version_num,
+                    (SELECT COUNT(*) FROM regla_combustible x WHERE x.id_regla=r.id_regla) combustibles,
+                    (SELECT COUNT(*) FROM alerta a WHERE a.id_regla=r.id_regla) alertas
+                    FROM regla r WHERE r.id_regla=:id FOR UPDATE OF r.estado''', id=id_regla)
+                if not registros:
+                    raise HTTPException(404, 'Regla no encontrada.')
+                original = registros[0]
+                alcance = {clave: original[clave] for clave in alcance}
+                if original['alertas'] and not data.versionar:
+                    raise HTTPException(409, 'Esta regla ya tiene alertas. Usa Nueva versión para conservar el historial.')
+            conservar_combustibles = original is not None and original['combustibles'] > 1
+            if conservar_combustibles and data.combustible:
+                raise HTTPException(422, 'Conserva los combustibles asociados a esta regla.')
+            original_id = id_regla
+            if data.versionar:
+                cambios = guardar(conn, '''UPDATE regla SET vigente_hasta=:desde WHERE id_regla=:id
+                    AND vigente_desde<:desde AND (vigente_hasta IS NULL OR vigente_hasta>=:desde)
+                    AND :desde>=CURRENT_DATE
+                    AND NOT EXISTS (SELECT 1 FROM regla siguiente WHERE siguiente.id_regla_anterior=:id)''',
+                    desde=data.desde, id=id_regla)
+                if cambios != 1:
+                    raise HTTPException(409, 'La nueva versión requiere una fecha futura dentro de la vigencia original y una regla sin versión sucesora.')
+            if data.estado == 'ACTIVA':
+                conflictos = db.rows(conn, f'''SELECT r.id_regla FROM regla r
+                    WHERE r.estado='ACTIVA' AND r.id_tipo_regla=:tipo AND {SOLAPE}
+                    AND (:id IS NULL OR r.id_regla<>:id)
+                    AND (:categoria IS NULL OR r.id_tipo_vehiculo IS NULL OR r.id_tipo_vehiculo=:categoria)
+                    AND (:uso IS NULL OR r.id_tipo_uso IS NULL OR r.id_tipo_uso=:uso)
+                    AND (:departamento IS NULL OR r.id_departamento IS NULL OR r.id_departamento=:departamento)
+                    AND (:zona IS NULL OR r.zona IS NULL OR r.zona=:zona)
+                    AND ((:multiple=0 AND :comb IS NULL)
+                        OR NOT EXISTS (SELECT 1 FROM regla_combustible x WHERE x.id_regla=r.id_regla)
+                        OR EXISTS (SELECT 1 FROM regla_combustible x WHERE x.id_regla=r.id_regla
+                            AND (x.id_combustible=:comb OR (:multiple=1 AND EXISTS (
+                                SELECT 1 FROM regla_combustible orig WHERE orig.id_regla=:id
+                                AND orig.id_combustible=x.id_combustible)))))
+                    FETCH FIRST 1 ROWS ONLY''', **params, **alcance, id=id_regla, comb=data.combustible,
+                    multiple=int(conservar_combustibles))
+                if conflictos:
+                    raise HTTPException(409, f'La vigencia y el alcance se cruzan con la regla {conflictos[0]["id_regla"]}.')
+            valores = dict(**params, periodo=data.periodo, umbral=data.umbral, limite=data.tipo_limite.strip().upper(),
+                           accion=data.accion.strip(), descripcion=descripcion, estado=data.estado)
+            if id_regla is None or data.versionar:
+                if data.versionar:
+                    auditar(conn, account, 'REGLA', 'UPDATE', id_regla, f'Fin de vigencia: {data.desde}')
+                id_regla = insertar_id(conn, '''INSERT INTO regla(id_tipo_regla,id_tipo_periodo,id_tipo_vehiculo,valor_limite,
+                        tipo_limite,accion,descripcion,vigente_desde,vigente_hasta,estado,id_usuario_crea,
+                        id_tipo_uso,id_departamento,zona,id_regla_anterior,version_num)
+                        VALUES(:tipo,:periodo,:categoria,:umbral,:limite,:accion,:descripcion,:desde,:hasta,:estado,
+                            :usuario,:uso,:departamento,:zona,:anterior,:version)
+                        RETURNING id_regla INTO :nuevo''', **valores, **alcance, anterior=id_regla,
+                        version=int(original['version_num']) + 1 if original else 1,
+                        usuario=account['id'])
+                operacion = 'INSERT'
+            else:
+                cambio = guardar(conn, '''UPDATE regla SET id_tipo_regla=:tipo,id_tipo_periodo=:periodo,
+                    id_tipo_vehiculo=:categoria,valor_limite=:umbral,tipo_limite=:limite,accion=:accion,
+                    descripcion=:descripcion,vigente_desde=:desde,vigente_hasta=:hasta,estado=:estado
+                    WHERE id_regla=:id''', **valores, id=id_regla)
+                if not cambio:
+                    raise HTTPException(404, 'Regla no encontrada.')
+                if not conservar_combustibles:
+                    guardar(conn, 'DELETE FROM regla_combustible WHERE id_regla=:id', id=id_regla)
+                operacion = 'UPDATE'
+            if conservar_combustibles and data.versionar:
+                guardar(conn, '''INSERT INTO regla_combustible(id_regla,id_combustible)
+                    SELECT :id,id_combustible FROM regla_combustible WHERE id_regla=:anterior''',
+                    id=id_regla, anterior=original_id)
+            elif data.combustible:
+                guardar(conn, 'INSERT INTO regla_combustible(id_regla,id_combustible) VALUES(:id,:comb)',
+                        id=id_regla, comb=data.combustible)
+            detalle = f'{data.estado} · Desde {data.desde}'
+            auditar(conn, account, 'REGLA', operacion, id_regla,
+                    f'{descripcion} · {detalle}' if descripcion else detalle)
+            conn.commit()
+        return {'mensaje': f'Regla {id_regla} guardada. Validación de vigencia completada.'}
+

@@ -46,6 +46,18 @@ def test_private_routes_require_session(client):
     assert client.get('/api/dashboard').status_code == 401
 
 
+def test_frontend_revalidates_html_and_updated_scripts(client):
+    page = client.get('/')
+    assert page.status_code == 200
+    assert page.headers['Cache-Control'] == 'no-cache'
+    for asset in ('admin.js?v=3', 'app.js?v=3'):
+        assert f'src="{asset}"' in page.text
+        script = client.get('/' + asset)
+        assert script.status_code == 200
+        assert script.headers['Cache-Control'] == 'no-cache'
+    assert 'X-Content-Type-Options' in page.headers
+
+
 @pytest.mark.parametrize('name', ['operador', 'supervisor', 'analista'])
 def test_directory_requires_administrator(client, name):
     role(name)
@@ -85,6 +97,70 @@ def test_operator_cannot_review_or_view_alerts(client):
         json={'estado': 'CONFIRMADA', 'observacion': 'Prueba'}).status_code == 403
 
 
+def test_admin_catalog_filters_and_role(client):
+    role('analista')
+    assert client.get('/api/admin/listados/estaciones').status_code == 403
+    role('administrador')
+    conn = Connection()
+    with use_connection(conn), patch.object(main.db, 'rows', return_value=[{'id': 1}]) as rows:
+        response = client.get('/api/admin/listados/estaciones', params={'estado': 'activa', 'offset': 100})
+    assert response.json() == [{'id': 1}]
+    assert 'UPPER(estado)=:estado' in rows.call_args.args[1]
+    assert rows.call_args.kwargs == {'estado': 'ACTIVA', 'offset': 100}
+
+
+def test_owner_search_accepts_name_or_identity_number(client):
+    role('administrador')
+    with use_connection(Connection()), patch.object(main.db, 'rows', return_value=[]) as rows:
+        assert client.get('/api/admin/listados/propietarios', params={'q': '12345'}).status_code == 200
+    assert 'INSTR(UPPER(propietario),UPPER(:q))' in rows.call_args.args[1]
+    assert 'INSTR(UPPER(documento),UPPER(:q))' in rows.call_args.args[1]
+    assert rows.call_args.kwargs['q'] == '12345'
+
+
+def test_audit_text_search_checks_recorded_values(client):
+    role('administrador')
+    with use_connection(Connection()), patch.object(main.db, 'rows', return_value=[]) as rows:
+        assert client.get('/api/admin/listados/auditoria', params={'q': 'activo'}).status_code == 200
+    assert 'INSTR(UPPER(anterior),UPPER(:q))' in rows.call_args.args[1]
+    assert 'INSTR(UPPER(nuevo),UPPER(:q))' in rows.call_args.args[1]
+    assert 'INSTR(UPPER(registro),UPPER(:q))' not in rows.call_args.args[1]
+
+
+def test_administrator_cannot_register_load(client):
+    role('administrador')
+    with patch.object(main.db, 'connection') as connection:
+        response = client.post('/api/cargas', headers=HEADERS,
+                               json={'vehiculo': 1, 'surtidor': 1, 'precio': 1, 'cantidad': '12.00'})
+    assert response.status_code == 403
+    connection.assert_not_called()
+
+
+def test_reversed_date_range_rejected_before_query(client):
+    role('administrador')
+    params = {'desde': '2026-12-10T12:00', 'hasta': '2026-12-10T11:00'}
+    with patch.object(main.db, 'connection') as connection:
+        assert client.get('/api/cargas', params=params).status_code == 422
+        assert client.get('/api/admin/reportes/esperado', params=params).status_code == 422
+        assert client.get('/api/alertas', params=params).status_code == 422
+    connection.assert_not_called()
+
+
+def test_conflicting_price_never_commits(client):
+    role('administrador')
+    conn = Connection()
+    payload = {'combustible': 1, 'tarifa': 1, 'precio_bs': '3.74', 'desde': '2027-01-01T00:00'}
+    with use_connection(conn), patch.object(main.db, 'rows', side_effect=[
+        [{'id_combustible': 1}], [{'id_precio': 7}],
+    ]) as rows:
+        response = client.post('/api/admin/precios', headers=HEADERS, json=payload)
+    assert response.status_code == 409
+    assert 'FOR UPDATE' in rows.call_args_list[0].args[1]
+    assert 'vigente_hasta>:desde' in rows.call_args.args[1]
+    assert conn.commits == 0
+    assert conn.rollbacks == 1
+
+
 def test_analyst_cannot_register(client):
     role('analista')
     assert client.post('/api/cargas', headers=HEADERS,
@@ -103,6 +179,8 @@ class Output:
 
 
 class Cursor:
+    rowcount = 1
+
     def __init__(self, conn): self.conn = conn
     def __enter__(self): return self
     def __exit__(self, *args): pass
