@@ -26,9 +26,9 @@ def main():
                 db.rows(conn, 'SELECT id_alerta FROM alerta WHERE 1=0')
                 print(f"Conexión correcta. Servidor Oracle: {row['servidor']}; PDB: {row['pdb']}; esquema accesible.")
         except Exception as exc:
-            error = exc.args[0] if exc.args else None
-            code = getattr(error, 'full_code', None)
-            print(f"No se pudo validar Oracle ({code or type(exc).__name__}). Revisa el túnel, web/.env, permisos y las tablas.", file=sys.stderr)
+            from .backend.diagnostics import describe_error
+            code, hint = describe_error(exc)
+            print(f'No se pudo validar Oracle ({code}). {hint}', file=sys.stderr)
             raise SystemExit(1)
         finally:
             if db.pool is not None:

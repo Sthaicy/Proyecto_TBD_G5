@@ -467,3 +467,6 @@ backend utiliza DB_DSN=oracle:1521/FREEPDB1 y las variables del `.env` raíz de 
 Su entrada es `web.backend.main:app`; el comando de contraseñas dentro del contenedor
 es `python -m web.backend.manage_password USERNAME`. Configura HTTPS antes de abrir
 la aplicación a Internet. Los puertos de Oracle permanecen restringidos.
+
+Para una prueba pública en la VM existente, consulta
+[Despliegue temporal en Azure con HTTPS](deploy/README.md).
