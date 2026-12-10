@@ -6,7 +6,7 @@ const nombresCampos = {
   direccion: 'Dirección', latitud: 'Latitud', longitud: 'Longitud', placa: 'Placa',
   marca: 'Marca', modelo: 'Modelo', anio: 'Año', categoria: 'Categoría', uso: 'Tipo de uso',
   combustible: 'Combustible', cilindrada: 'Cilindrada (cc)', capacidad: 'Capacidad (L)',
-  propietario: 'Propietario', documento: 'CI', telefono: 'Teléfono', email: 'Correo',
+  propietario: 'Propietario', documento: 'CI', ci: 'CI', titular: 'CI o propietario', telefono: 'Teléfono', email: 'Correo',
   vehiculos: 'Vehículos', placas: 'Placas vinculadas', volumen: 'Volumen acumulado',
   titular_desde: 'Titular desde', titular_hasta: 'Titular hasta', inscripcion: 'Inscripción RUAT',
   usuario: 'Usuario', rol: 'Rol', objeto: 'Qué se modificó', operacion: 'Operación', registro: 'ID del registro',
@@ -46,6 +46,7 @@ const camposInsignia = new Set(['estado', 'vigencia', 'despacho', 'nivel']);
 const estadosFiltro = {
   estaciones: ['ACTIVA', 'INACTIVA'],
   vehiculos: ['ACTIVO', 'INACTIVO', 'BLOQUEADO'],
+  'consulta-vehiculo': ['ACTIVO', 'INACTIVO', 'BLOQUEADO'],
   reglas: ['ACTIVA', 'INACTIVA'],
 };
 const rotulosInforme = {
@@ -57,6 +58,7 @@ function filtroCampo(campo, placeholder, modulo) {
   const label = document.createElement('label');
   const etiquetasModulo = {
     propietarios: { q: 'Nombre o CI' },
+    'consulta-propietario': { q: 'CI, nombre o placa' },
     reportes: { categoria: 'Nivel' },
     auditoria: { q: 'Buscar en los cambios', usuario: 'Cuenta que hizo el cambio' },
   };
@@ -76,7 +78,7 @@ function filtroCampo(campo, placeholder, modulo) {
   }
   const input = document.createElement('input');
   input.name = campo;
-  input.maxLength = 120;
+  input.maxLength = campo === 'placa' ? 20 : campo === 'marca' ? 60 : campo === 'combustible' ? 30 : 120;
   input.type = intervaloCampos.has(campo) ? 'datetime-local'
     : ['cilindrada', 'dias'].includes(campo) ? 'number' : 'search';
   if (input.type === 'number') input.min = 0;

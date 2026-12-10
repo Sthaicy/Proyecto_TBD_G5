@@ -21,7 +21,7 @@ La instalacion utiliza la imagen oficial
 Los ejemplos incluyen dos transacciones, dos alertas, tres referencias de
 abastecimiento, cuatro eventos de historial de alertas, cinco tanques y un caso
 de recepcion, merma y medicion. `version_esquema` se completa al crear el esquema.
-Las alertas son simuladas: los ejemplos no ejecutan un motor automatico ni
+Las alertas de los scripts de ejemplo son simuladas: esos scripts no ejecutan un motor automatico ni
 constituyen la carga masiva de 50.000 operaciones del proyecto final.
 
 Estos pasos permiten que cada integrante instale la misma estructura y los mismos
@@ -339,6 +339,74 @@ para leer y gestionar las tablas del modelo final.
 sudo docker compose exec oracle sqlplus -L FUEL_APP@//localhost:1521/FREEPDB1 @/workspace/sql/08_administracion_web.sql
 ```
 
+### Despacho y consultas del operador
+
+Ejecuta también [09_operador_despacho.sql](sql/09_operador_despacho.sql) como `FUEL_APP`
+en la misma PDB. Vuelve a ejecutarlo si instalaste una versión anterior. Ese paso
+habilita el alta de vehículos y la evaluación de alertas durante el despacho,
+y registra una unidad de conteo si el catálogo todavía no tiene una.
+
+```bash
+sudo docker compose exec oracle sqlplus -L FUEL_APP@//localhost:1521/FREEPDB1 @/workspace/sql/09_operador_despacho.sql
+```
+
+Para cotizar el cobro por tramos, ejecuta también
+[10_cupo_subvencionado.sql](sql/10_cupo_subvencionado.sql) como `FUEL_APP`.
+El script habilita la lectura de beneficios y agrega el tipo de regla del cupo.
+En **Reglas**, configura una regla activa de tipo `CUPO_SUBVENCIONADO`, límite
+`INDIVIDUAL`, acción `COBRAR_EXCEDENTE`, combustible, límite en litros,
+período y vigencia aprobados. En **Precios**, registra las tarifas
+`SUBVENCIONADO` e `INTERNACIONAL` vigentes para el combustible.
+
+```bash
+sudo docker compose exec oracle sqlplus -L FUEL_APP@//localhost:1521/FREEPDB1 @/workspace/sql/10_cupo_subvencionado.sql
+```
+
+La interfaz usa los componentes JavaScript y CSS existentes. La cabecera identifica
+la estación asignada, la cuenta y el rol. Las consultas de vehículos y propietarios
+se limitan a vehículos compatibles con un surtidor activo de esa estación o que ya
+tienen historial ahí. El servidor toma la estación de la sesión.
+
+| Pestaña | Flujo y datos |
+| --- | --- |
+| Registrar abastecimiento | Escribe dos caracteres para sugerencias por placa. Busca para cargar el vehículo, titular vigente y ofertas, o usa Registrar vehículo nuevo para cargar la ficha y su inscripción RUAT. Elige el surtidor e ingresa la cantidad para ver el cobro por tarifa y el total en bolivianos. Al guardar, la vista muestra el ID, monto y la fecha de Oracle. |
+| Consultar vehículo | Busca por placa, marca, combustible o estado. La tabla muestra placa, marca, modelo, año, categoría, combustible, cilindrada, capacidad, titular vigente, CI y estado. Desde el detalle se puede abrir el despacho para un vehículo activo con titular vigente. |
+| Consultar propietario | Busca por CI, nombre o placa asociada. El modal muestra los vehículos con titularidad vigente en RUAT, fechas de vigencia, combustible, capacidad y estado. |
+| Historial de estación | Filtra por fechas, placa, CI o nombre, combustible y estado. Muestra ID, fecha, placa, propietario registrado, CI, combustible, cantidad, monto, surtidor, estado y despacho. |
+
+Las tablas admiten **Buscar**, **Limpiar**, paginación y detalle al seleccionar una fila.
+Tras un error de conexión al enviar un despacho, verifica el Historial de estación
+antes de volver a registrarlo.
+
+Los endpoints `GET /api/operador/estacion`, `/placas`, `/despacho`, `/vehiculos`,
+`/propietarios` y `/propietarios/{id}/vehiculos` consultan el catálogo, RUAT y
+las ofertas en [operador.py](web/backend/operador.py). `GET /api/cargas` devuelve
+el historial y `POST /api/cargas` valida titular, surtidor, combustible, precio y capacidad.
+`POST /api/cargas/cotizacion` calcula el saldo del cupo por vehículo y combustible,
+descontando los litros ya despachados a precio subvencionado en la ventana móvil
+del período configurado. Aplica ese saldo a la cantidad solicitada y cobra el
+excedente a precio internacional. Con beneficio habilitado en litros se requiere
+un cupo aplicable. Sin beneficio habilitado, la cotización aplica precio
+internacional. Una tarifa necesaria sin precio vigente bloquea la cotización.
+Al confirmar se vuelve a calcular el cobro y se valida la huella de la cotización
+mostrada. Oracle guarda una transacción con un detalle por tarifa utilizada.
+`GET /api/operador/alta-vehiculo/opciones` carga los catálogos del formulario,
+y `POST /api/operador/alta-vehiculo` guarda ficha, vehículo, combustible y titularidad
+en una sola transacción. El titular existente se reutiliza únicamente cuando coinciden
+el CI, los nombres y los apellidos.
+
+[reglas_despacho.py](web/backend/reglas_despacho.py) evalúa reglas activas y vigentes
+de alcance compatible, con tipo de límite `INDIVIDUAL` y acción `GENERAR_ALERTA`.
+Evalúa capacidad en litros, volumen en litros y frecuencia por vehículo y
+combustible en la ventana móvil del período, y cantidad de vehículos con
+titularidad vigente. Si la cantidad en litros supera la capacidad, se bloquea el
+despacho antes de insertar. Si la evaluación de reglas produce una alerta, se
+revierte la transacción completa, incluida la alerta provisional, y se muestra el
+aviso en pantalla. Así el historial conserva los despachos efectivamente guardados.
+La geolocalización y otras acciones de regla quedan fuera de esta evaluación.
+
+### Pantallas de administración
+
 La interfaz usa la barra lateral de [index.html](web/frontend/index.html), una tabla
 reutilizable en [app.js](web/frontend/app.js) y los filtros y formularios en
 [admin.js](web/frontend/admin.js). Pulsa una fila o su primera celda con
@@ -445,7 +513,7 @@ iniciar sesión; no repitas 02 sobre datos existentes.
 - Historial y revisión de alertas existentes respetando transiciones del esquema.
 - Tres indicadores agregados en Oracle. El ranking por comprador/unidad muestra
   hasta 100 filas y cuenta vehículos abastecidos, no todos los de su propiedad.
-- Pendientes: motor automático de nuevas alertas, CRUD de usuarios/propietarios/
+- Pendientes: evaluación automática de geolocalización, CRUD de usuarios/propietarios/
   vehículos, seis indicadores más y auditoría general. No hay bloqueo por stock negativo.
 - Los datos que registres desde localhost se guardan en la base REAL de Azure.
 

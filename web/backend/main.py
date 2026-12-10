@@ -14,10 +14,13 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi import Path as PathParameter
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from . import db
 from .admin import fechas, filtros, listar, router as admin_router
 from .diagnostics import describe_error
+from .operador import ALCANCE, PLACA, coincide, normalizar_placa, router as operador_router
+from .reglas_despacho import evaluar
+from .tarifas_despacho import cotizar
 from .security import ROLES, TRANSITIONS, hash_password, verify_password
 
 log = logging.getLogger('fuel')
@@ -79,9 +82,12 @@ class Login(BaseModel):
 
 
 class Carga(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
     vehiculo: int = Field(gt=0)
     surtidor: int = Field(gt=0)
-    precio: int = Field(gt=0)
+    precio: int | None = Field(default=None, gt=0)
+    cotizacion: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
     cantidad: Decimal = Field(gt=0, le=Decimal('99999999.99'), max_digits=10, decimal_places=2)
 
 
@@ -267,15 +273,21 @@ def cambiar_estado_usuario(id_usuario: Annotated[int, PathParameter(gt=0)],
 
 @app.get('/api/catalogos')
 def catalogos(account=Depends(user)):
+    if account['rol'] == 'operador' and account['estacion'] is None:
+        raise HTTPException(403, 'Tu cuenta requiere una estación asignada.')
+    operador = account['rol'] == 'operador'
+    alcance = f'AND {ALCANCE}' if operador else ''
+    parametros = {'estacion': account['estacion']} if operador else {}
     with db.connection() as conn:
-        vehiculos = db.rows(conn, '''SELECT v.id_vehiculo id,v.placa,p.id_persona propietario_id,
+        vehiculos = db.rows(conn, f'''SELECT v.id_vehiculo id,v.placa,p.id_persona propietario_id,
             p.nombres||' '||p.apellidos propietario,vc.id_combustible combustible
             FROM vehiculo v JOIN registro_ruat rr ON rr.id_vehiculo=v.id_vehiculo
             JOIN persona p ON p.id_persona=rr.id_persona
             JOIN vehiculo_combustible vc ON vc.id_vehiculo=v.id_vehiculo
             WHERE v.estado='ACTIVO' AND rr.fecha_inicio<=CURRENT_DATE
               AND (rr.fecha_fin IS NULL OR rr.fecha_fin>CURRENT_DATE)
-            ORDER BY p.id_persona,v.placa''')
+            {alcance}
+            ORDER BY p.id_persona,v.placa''', **parametros)
         ofertas = db.rows(conn, '''SELECT s.id_surtidor surtidor,pc.id_precio precio,
             s.id_combustible combustible,e.nombre estacion,s.codigo,
             c.nombre combustible_nombre,um.simbolo unidad,tt.codigo tarifa,pc.precio_bs
@@ -308,6 +320,7 @@ def cargas(
     campo: Literal['todos', 'placa', 'propietario', 'estacion', 'trabajador'] = 'todos',
     desde: datetime | None = None, hasta: datetime | None = None,
     combustible: str = '', categoria: str = '', estado: str = '',
+    placa: str = Query('', max_length=20), titular: str = Query('', max_length=120),
 ):
     filtros = []
     parametros = {'offset': offset}
@@ -323,8 +336,17 @@ def cargas(
                            else f'INSTR(UPPER({columna}),UPPER(:{campo_extra}))>0')
             parametros[campo_extra] = valor.strip()
     if account['rol'] == 'operador':
+        if account['estacion'] is None:
+            raise HTTPException(403, 'Tu cuenta requiere una estación asignada.')
         filtros.append('s.id_estacion=:station')
         parametros['station'] = account['estacion']
+    if placa_normalizada := normalizar_placa(placa):
+        filtros.append(f"INSTR({PLACA.format('v.placa')},:placa)>0")
+        parametros['placa'] = placa_normalizada
+    if titular.strip():
+        nombre = "p.nombres||' '||p.apellidos"
+        filtros.append(f"({coincide(nombre, 'titular')} OR {coincide('p.ci', 'titular')})")
+        parametros['titular'] = titular.strip()
 
     termino = q.strip()
     if termino:
@@ -355,7 +377,7 @@ def cargas(
             t.fecha_hora fecha,e.nombre estacion,trabajador.nombres||' '||trabajador.apellidos trabajador,
             d.id_detalle,c.nombre combustible,tt.codigo tarifa, d.precio_unitario_bs precio_bs,d.monto_bs,
             t.estado,s.codigo surtidor,e.codigo_anh codigo_estacion,tv.nombre categoria,
-            cv.capacidad_aplicada_lt capacidad,cv.origen_capacidad
+            cv.capacidad_aplicada_lt capacidad,cv.origen_capacidad,p.ci
             FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
             JOIN vehiculo v ON v.id_vehiculo=cv.id_vehiculo JOIN persona p ON p.id_persona=t.id_persona
             JOIN ficha_aduana f ON f.id_ficha=v.id_ficha
@@ -372,6 +394,14 @@ def cargas(
             OFFSET :offset ROWS FETCH NEXT 100 ROWS ONLY''', **parametros)
 
 
+@app.post('/api/cargas/cotizacion')
+def cotizacion_carga(data: Carga, account=Depends(user)):
+    allowed(account, 'operador')
+    with db.connection() as conn:
+        _, resultado = cotizar(conn, data, account['estacion'])
+    return resultado
+
+
 @app.post('/api/cargas', status_code=201)
 def registrar(data: Carga, account=Depends(user)):
     allowed(account, 'operador')
@@ -382,32 +412,33 @@ def registrar(data: Carga, account=Depends(user)):
             station = cur.fetchone()
             if not station or account['estacion'] is None or station[0] != account['estacion']:
                 raise HTTPException(403, 'Surtidor no autorizado para tu estación.')
-            context = db.rows(conn, '''SELECT s.id_combustible combustible,pc.id_tipo_tarifa tarifa,pc.precio_bs,
-                rr.id_persona persona FROM surtidor s JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
-                JOIN precio_combustible pc ON pc.id_combustible=s.id_combustible
-                JOIN vehiculo_combustible vc ON vc.id_combustible=s.id_combustible AND vc.id_vehiculo=:vehiculo
-                JOIN vehiculo v ON v.id_vehiculo=vc.id_vehiculo
-                JOIN registro_ruat rr ON rr.id_vehiculo=v.id_vehiculo
-                WHERE s.id_surtidor=:surtidor AND pc.id_precio=:precio AND s.estado='ACTIVO'
-                AND e.estado='ACTIVA' AND v.estado='ACTIVO'
-                AND rr.fecha_inicio<=CURRENT_DATE AND (rr.fecha_fin IS NULL OR rr.fecha_fin>CURRENT_DATE)
-                AND pc.vigente_desde<=CURRENT_DATE AND (pc.vigente_hasta IS NULL OR pc.vigente_hasta>CURRENT_DATE)''',
-                vehiculo=data.vehiculo, surtidor=data.surtidor, precio=data.precio)
-            if len(context)!=1:
-                raise HTTPException(409, 'Verifica propietario vigente, vehículo, combustible y precio.')
-            ctx = context[0]
+            cur.execute('SELECT id_vehiculo FROM vehiculo WHERE id_vehiculo=:id FOR UPDATE', id=data.vehiculo)
+            if not cur.fetchone():
+                raise HTTPException(404, 'Vehículo no encontrado.')
+            ctx, resultado = cotizar(conn, data, account['estacion'])
+            if data.cotizacion != resultado['cotizacion']:
+                raise HTTPException(409, 'El cobro requiere una cotización vigente. Vuelve a calcular antes de confirmar.')
             out = cur.var(oracledb.NUMBER)
+            fecha = cur.var(oracledb.DB_TYPE_TIMESTAMP)
             cur.execute('''INSERT INTO transaccion(id_surtidor,id_persona,id_usuario,tipo_transaccion,fecha_hora,estado,estado_despacho)
                 VALUES(:surtidor,:persona,:usuario,'CARGA_VEHICULAR',LOCALTIMESTAMP,'APROBADA','DESPACHADA')
-                RETURNING id_transaccion INTO :nuevo''', surtidor=data.surtidor, persona=ctx['persona'], usuario=account['id'], nuevo=out)
+                RETURNING id_transaccion,fecha_hora INTO :nuevo,:fecha''',
+                surtidor=data.surtidor, persona=ctx['persona'], usuario=account['id'], nuevo=out, fecha=fecha)
             tx = int(out.getvalue()[0])
-            cur.execute('INSERT INTO carga_vehicular(id_transaccion,id_vehiculo) VALUES(:tx,:vehiculo)', tx=tx, vehiculo=data.vehiculo)
-            cur.execute('''INSERT INTO detalle_transaccion(id_transaccion,id_combustible,id_tipo_tarifa,id_precio,cantidad,precio_unitario_bs,monto_bs)
-                VALUES(:tx,:comb,:tarifa,:precio,:cantidad,:unitario,ROUND(:cantidad*:unitario,2))''',
-                tx=tx, comb=ctx['combustible'], tarifa=ctx['tarifa'], precio=data.precio,
-                cantidad=data.cantidad, unitario=ctx['precio_bs'])
+            fecha_registrada = fecha.getvalue()[0]
+            beneficio = ctx['beneficio'] if any(t['codigo']=='SUBVENCIONADO' for t in resultado['tramos']) else None
+            cur.execute('''INSERT INTO carga_vehicular(id_transaccion,id_vehiculo,id_beneficio)
+                VALUES(:tx,:vehiculo,:beneficio)''', tx=tx, vehiculo=data.vehiculo, beneficio=beneficio)
+            for tramo in resultado['tramos']:
+                cur.execute('''INSERT INTO detalle_transaccion(id_transaccion,id_combustible,id_tipo_tarifa,id_precio,
+                    id_regla,cantidad,precio_unitario_bs,monto_bs)
+                    VALUES(:tx,:comb,:tarifa,:precio,:regla,:cantidad,:unitario,:monto)''',
+                    tx=tx, comb=ctx['combustible'], tarifa=tramo['tarifa'], precio=tramo['precio'],
+                    regla=resultado['regla'], cantidad=tramo['cantidad'], unitario=tramo['precio_bs'], monto=tramo['monto_bs'])
+            if evaluar(cur, tx):
+                raise HTTPException(409, 'Alerta: el despacho infringe una regla vigente. La operación fue bloqueada.')
         conn.commit()  # Deferred subtype FKs are checked here. Never commit a partial load.
-    return {'id': tx}
+    return {'id': tx, 'monto_bs': resultado['total_bs'], 'fecha': fecha_registrada}
 
 
 @app.get('/api/alertas')
@@ -508,4 +539,5 @@ def dashboard(account=Depends(user)):
 
 
 app.include_router(admin_router(user, allowed))
+app.include_router(operador_router(user, allowed))
 app.mount('/', StaticFiles(directory=Path(__file__).resolve().parent.parent/'frontend', html=True), name='frontend')

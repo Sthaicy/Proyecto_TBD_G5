@@ -10,7 +10,7 @@ const perfiles = {
       'reportes', 'auditoria', 'reglas', 'precios', 'directorio'],
     resumen: 'Supervisa los abastecimientos y el seguimiento de alertas.',
   },
-  operador: { nombre: 'Operador de estación', paneles: ['cargas'] },
+  operador: { nombre: 'Operador de estación', paneles: ['despacho', 'consulta-vehiculo', 'consulta-propietario', 'cargas'] },
   analista: {
     nombre: 'Analista',
     paneles: ['dashboard', 'cargas', 'alertas'],
@@ -46,14 +46,12 @@ const tonos = {
   VENCIDA: 'inactive', MEDIA: 'medium', ALTA: 'high', CRITICA: 'high',
 };
 let usuarioActivo, panelActivo, alertaAbierta;
-let catalogos;
 let consultaCargas = { q: '', campo: 'todos', offset: 0 };
 let listaAlertas = [], offsetAlertas = 0;
 let offsetDirectorio = 0;
 let consultaUsuarios = {}, consultaAlertas = {};
 let solicitudCargas = 0, solicitudAlertas = 0, solicitudDetalle = 0, solicitudDirectorio = 0;
 
-const puedeRegistrar = () => usuarioActivo?.rol === 'operador';
 const puedeRevisar = () => ['supervisor', 'administrador'].includes(usuarioActivo?.rol);
 
 function mensaje(texto = '', error = false) {
@@ -185,7 +183,7 @@ function cerrarDetalle() {
 function cerrarVista() {
   usuarioActivo = null;
   panelActivo = null;
-  catalogos = null;
+  limpiarDespacho();
   el('aplicacion').hidden = true;
   el('acceso').hidden = false;
   cerrarDetalle();
@@ -209,47 +207,6 @@ async function mostrarPanel(panel, enfocar = false) {
   await cargarPanel();
 }
 
-function opcionesVehiculos() {
-  if (!catalogos) return;
-  const list = catalogos.vehiculos.filter(v => String(v.propietario_id) === el('propietario').value);
-  const unique = [...new Map(list.map(v => [v.id, v])).values()];
-  el('vehiculo').replaceChildren(new Option('Selecciona el vehículo', ''), ...unique.map(v => new Option(v.placa, v.id)));
-  opcionesOfertas();
-}
-
-function opcionesOfertas() {
-  const combustibles = catalogos.vehiculos.filter(v => String(v.id) === el('vehiculo').value).map(v => v.combustible);
-  const ofertas = catalogos.ofertas.filter(o => combustibles.includes(o.combustible));
-  const indicacion = ofertas.length ? 'Selecciona el surtidor y la tarifa' : 'Sin surtidor y precio compatible';
-  el('oferta').replaceChildren(new Option(indicacion, ''), ...ofertas.map(o => new Option(
-    `${o.estacion} · ${o.codigo} · ${o.combustible_nombre} · ${o.tarifa} · ${formato.format(o.precio_bs)} Bs/${o.unidad}`,
-    `${o.surtidor}:${o.precio}`,
-  )));
-  mostrarUnidad();
-}
-
-function mostrarUnidad() {
-  const oferta = catalogos?.ofertas.find(o => `${o.surtidor}:${o.precio}` === el('oferta').value);
-  el('unidad-oferta').textContent = oferta ? `Unidad del combustible: ${oferta.unidad}` : '';
-}
-
-async function cargarCatalogos() {
-  const sesion = usuarioActivo;
-  const result = await api('catalogos');
-  if (sesion !== usuarioActivo) return;
-  catalogos = result;
-  const people = [...new Map(catalogos.vehiculos.map(v => [v.propietario_id, v])).values()];
-  const anterior = el('propietario').value;
-  const repeticiones = new Map();
-  for (const persona of people) repeticiones.set(persona.propietario, (repeticiones.get(persona.propietario) ?? 0) + 1);
-  el('propietario').replaceChildren(new Option('Selecciona el propietario', ''), ...people.map(v => {
-    const nombre = repeticiones.get(v.propietario) > 1 ? `${v.propietario} (#${v.propietario_id})` : v.propietario;
-    return new Option(nombre, v.propietario_id);
-  }));
-  if (people.some(p => String(p.propietario_id) === anterior)) el('propietario').value = anterior;
-  opcionesVehiculos();
-}
-
 async function cargarCargas(consulta = consultaCargas) {
   const solicitud = ++solicitudCargas;
   const sesion = usuarioActivo;
@@ -264,7 +221,13 @@ async function cargarCargas(consulta = consultaCargas) {
     if (!vigente()) return;
     if (!Array.isArray(datos)) throw new Error('El servidor devolvió una respuesta inesperada.');
     consultaCargas = consulta;
-    tabla('lista-cargas', ['Fecha (Bolivia)', 'ID', 'Placa', 'Categoría', 'Combustible', 'Cantidad', 'Monto (Bs)',
+    if (sesion.rol === 'operador') {
+      tabla('lista-cargas', ['Fecha (Bolivia)', 'ID', 'Placa', 'Propietario registrado', 'CI', 'Combustible',
+        'Tarifa', 'Cantidad', 'Monto (Bs)', 'Surtidor', 'Estado', 'Despacho'],
+        datos.map(c => [fechaVisible(c.fecha), c.id, c.placa, c.propietario, c.ci, c.combustible,
+          c.tarifa, String(c.cantidad) + ' ' + c.unidad, c.monto_bs, c.surtidor, insignia(c.estado), insignia(c.despacho)]),
+        'No hay abastecimientos para mostrar.', i => abrirFicha('Abastecimiento ' + datos[i].id, datos[i]));
+    } else tabla('lista-cargas', ['Fecha (Bolivia)', 'ID', 'Placa', 'Categoría', 'Combustible', 'Cantidad', 'Monto (Bs)',
       'Estación', 'Surtidor', 'Operador', 'Propietario registrado', 'Estado', 'Despacho'],
       datos.map(c => [fechaVisible(c.fecha), c.id, c.placa, c.categoria, c.combustible,
         `${formato.format(c.cantidad)} ${c.unidad}`, c.monto_bs, c.estacion, c.surtidor,
@@ -419,9 +382,9 @@ async function cargarDirectorio(offset = offsetDirectorio, consulta = consultaUs
 async function cargarPanel() {
   switch (panelActivo) {
     case 'dashboard': return cargarDashboard();
-    case 'cargas':
-      if (puedeRegistrar() && !catalogos) return Promise.all([cargarCatalogos(), cargarCargas()]);
-      return cargarCargas();
+    case 'cargas': return cargarCargas();
+    case 'consulta-vehiculo':
+    case 'consulta-propietario': return consultarOperador(panelActivo);
     case 'alertas': return cargarAlertas();
     case 'directorio': return cargarDirectorio();
     default: if (configAdmin[panelActivo]) return cargarAdmin(panelActivo);
@@ -442,11 +405,22 @@ async function iniciar() {
     el('lista-' + id).replaceChildren();
   }
   el('filtros-cargas').reset();
-  el('registro').reset();
+  limpiarDespacho();
+  for (const [id, estado] of estadosOperador) {
+    Object.assign(estado, { consulta: {}, offset: 0 });
+    el('filtros-' + id).reset();
+    el('lista-' + id).replaceChildren();
+  }
   el('filtros-alertas').reset();
   el('filtros-usuarios').reset();
   el('analisis-dashboard').hidden = cuenta.rol !== 'administrador';
   el('campos-cargas').hidden = cuenta.rol !== 'administrador';
+  const operador = cuenta.rol === 'operador';
+  for (const id of ['campo-historial', 'texto-historial']) el(id).hidden = operador;
+  el('campos-historial').hidden = !operador;
+  el('titulo-cargas').textContent = operador ? 'Historial de estación' : 'Abastecimientos';
+  document.querySelector('[data-panel="cargas"]').textContent = el('titulo-cargas').textContent;
+  el('lista-cargas').replaceChildren();
   mostrarEstadoCuenta();
   el('acceso').hidden = true;
   el('aplicacion').hidden = false;
@@ -456,14 +430,18 @@ async function iniciar() {
   el('contexto').textContent = cuenta.rol === 'operador' ? 'Operación de estación' : 'Control de abastecimiento';
   el('resumen-perfil').textContent = perfil.resumen ?? '';
   el('alcance-cargas').textContent = cuenta.rol === 'operador'
-    ? 'Registro y consulta de las cargas de tu estación.'
+    ? 'Consulta las operaciones registradas en tu estación.'
     : 'Busca en el historial por placa, propietario, gasolinera o trabajador.';
   el('alcance-alertas').textContent = puedeRevisar()
     ? 'Consulta la evidencia y da seguimiento a las alertas de Oracle.'
     : 'Consulta la evidencia y el historial de las alertas.';
-  el('alta-carga').hidden = !puedeRegistrar();
-  el('alta-carga').open = cuenta.rol === 'operador';
   await mostrarPanel(perfil.paneles[0], true);
+  if (operador) await actualizarEstacion(cuenta);
+}
+
+async function actualizarEstacion(cuenta) {
+  const estacion = await api('operador/estacion');
+  if (cuenta === usuarioActivo) el('contexto').textContent = estacion.nombre + ' · ' + estacion.codigo;
 }
 
 async function ejecutar(action) {
@@ -504,17 +482,6 @@ submit('filtros-cargas', async () => {
 });
 submit('filtros-alertas', () => cargarAlertas(false, valoresFiltro(el('filtros-alertas'))));
 submit('filtros-usuarios', () => cargarDirectorio(0, valoresFiltro(el('filtros-usuarios'))));
-submit('registro', async data => {
-  const [surtidor, precio] = data.get('oferta').split(':').map(Number);
-  const result = await api('cargas', {
-    method: 'POST',
-    body: JSON.stringify({ vehiculo: Number(data.get('vehiculo')), surtidor, precio, cantidad: data.get('cantidad') }),
-  });
-  mensaje(`La carga ${result.id} se guardó en Oracle.`);
-  el('filtros-cargas').reset();
-  el('registro').elements.cantidad.value = '';
-  await ejecutar(() => cargarCargas({ q: '', campo: 'todos', offset: 0 }));
-});
 submit('revision', async data => {
   const id = alertaAbierta;
   const sesion = usuarioActivo;
@@ -535,12 +502,13 @@ el('salir').onclick = () => ejecutar(async () => {
 });
 el('recargar').onclick = () => ejecutar(async () => {
   mensaje();
-  if (panelActivo === 'cargas') catalogos = null;
+  if (panelActivo === 'despacho') {
+    await actualizarEstacion(usuarioActivo);
+    if (el('placa-despacho').value.trim()) await buscarDespacho(el('placa-despacho').value.trim());
+    return;
+  }
   await cargarPanel();
 });
-el('propietario').onchange = opcionesVehiculos;
-el('vehiculo').onchange = opcionesOfertas;
-el('oferta').onchange = mostrarUnidad;
 el('limpiar-cargas').onclick = () => ejecutar(async () => {
   el('filtros-cargas').reset();
   mensaje();
@@ -563,6 +531,7 @@ el('limpiar-usuarios').onclick = () => ejecutar(() => {
 el('directorio-anterior').onclick = () => ejecutar(() => cargarDirectorio(Math.max(0, offsetDirectorio - paginaTamano)));
 el('directorio-siguiente').onclick = () => ejecutar(() => cargarDirectorio(offsetDirectorio + paginaTamano));
 prepararAdmin();
+prepararOperador();
 document.querySelectorAll('[data-panel]').forEach(button => {
   button.onclick = () => ejecutar(() => mostrarPanel(button.dataset.panel, true));
 });

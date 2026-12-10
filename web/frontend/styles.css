@@ -153,6 +153,14 @@ td button.desactivar-cuenta { color: #93243b; border-color: #d3a2aa; }
 .filter-actions { display: flex; flex-wrap: wrap; align-items: end; gap: .55rem; margin: .8rem 0; }
 .dashboard-reportes { margin-bottom: .9rem; }
 .dashboard-reportes button { margin: .6rem .35rem 0 0; }
+.despacho-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.despacho-grid .fields { grid-template-columns: minmax(0, 1fr); }
+#form-alta-vehiculo .fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
+.campos-despacho { border: 0; padding: 0; min-inline-size: 0; }
+#registro button { margin-top: .7rem; }
+.despacho-resultado:not(:empty) { margin-top: 1rem; padding: .7rem .8rem; border-radius: .5rem; background: #e4f5eb; color: #184632; }
+.despacho-resultado[data-aviso="true"] { background: #fff2cf; color: #664801; }
+@media (max-width: 56rem) { .despacho-grid { grid-template-columns: 1fr; } }
 .modal { color: var(--ink); width: min(54rem, calc(100% - 2rem)); max-height: calc(100dvh - 2rem); padding: 0 1.2rem 1.2rem; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 18px 80px #0b263b55; }
 .modal::backdrop { background: #0c253a88; }
 .modal-head { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: center; gap: .8rem; padding: 1rem 0; background: var(--panel); }

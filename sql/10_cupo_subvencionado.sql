@@ -1,0 +1,16 @@
+SET FEEDBACK ON
+WHENEVER SQLERROR EXIT FAILURE ROLLBACK
+
+BEGIN
+  IF USER <> 'FUEL_APP' OR SYS_CONTEXT('USERENV','CON_NAME') <> 'FREEPDB1' THEN
+    RAISE_APPLICATION_ERROR(-20000, 'Conectate como FUEL_APP a FREEPDB1.');
+  END IF;
+END;
+/
+
+GRANT SELECT ON registro_beneficio TO FUEL_WEB;
+
+INSERT INTO tipo_regla (codigo,categoria,unidad_valor,descripcion)
+SELECT 'CUPO_SUBVENCIONADO','OPERACION','LITROS','Cupo de litros subvencionados por vehículo y período'
+FROM dual WHERE NOT EXISTS (SELECT 1 FROM tipo_regla WHERE codigo='CUPO_SUBVENCIONADO');
+COMMIT;

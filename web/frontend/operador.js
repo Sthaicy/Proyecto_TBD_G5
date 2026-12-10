@@ -1,0 +1,360 @@
+const columnasVehiculo = 'placa marca modelo anio categoria combustible cilindrada capacidad propietario ci estado'.split(' ');
+const estadosOperador = new Map();
+const formatoBs = new Intl.NumberFormat('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const formatoPrecio = new Intl.NumberFormat('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+let vehiculoDespacho, ofertasDespacho = [], sugerenciaTimer, solicitudDespacho = 0, solicitudSugerencias = 0;
+let guardandoDespacho = false;
+let solicitudAlta = 0;
+let solicitudCotizacion = 0, timerCotizacion, cotizacionDespacho;
+
+function placaNormalizada(placa) {
+  return placa.trim().toUpperCase().replace(/[ -]/g, '');
+}
+
+function fichaVehiculoOperador(fila) {
+  const { id, propietario_id, ...datos } = fila;
+  return datos;
+}
+
+function limpiarDespacho(limpiarPlaca = true) {
+  ++solicitudDespacho;
+  ++solicitudSugerencias;
+  clearTimeout(sugerenciaTimer);
+  if (limpiarPlaca) {
+    el('buscar-despacho').reset();
+    el('form-alta-vehiculo').reset();
+    el('alta-vehiculo-operador').open = false;
+    el('estado-alta-vehiculo').textContent = '';
+    ++solicitudAlta;
+  }
+  el('placas-sugeridas').replaceChildren();
+  el('registro').reset();
+  el('campos-despacho').disabled = true;
+  el('oferta').replaceChildren(new Option('Busca un vehículo', ''));
+  el('fecha-despacho').value = 'Automática al guardar';
+  actualizarMonto();
+  el('ficha-despacho').replaceChildren();
+  el('estado-despacho').textContent = '';
+  el('monto-despacho').textContent = '';
+  el('resultado-despacho').textContent = '';
+  el('indicacion-despacho').textContent = 'Busca una placa para ver los surtidores y tarifas disponibles.';
+  vehiculoDespacho = null;
+  ofertasDespacho = [];
+}
+
+function sugerirPlacas() {
+  limpiarDespacho(false);
+  const q = placaNormalizada(el('placa-despacho').value);
+  if (q.length < 2) return;
+  const solicitud = solicitudSugerencias;
+  const sesion = usuarioActivo;
+  sugerenciaTimer = setTimeout(async () => {
+    const vigente = () => solicitud === solicitudSugerencias && sesion === usuarioActivo
+      && panelActivo === 'despacho';
+    try {
+      const datos = await api(`operador/placas?${new URLSearchParams({ q })}`);
+      if (vigente()) el('placas-sugeridas').replaceChildren(...datos.map(({ placa }) => new Option(placa)));
+    } catch (error) {
+      if (vigente()) el('estado-despacho').textContent = `${error.message} Pulsa Buscar para reintentar.`;
+    }
+  }, 240);
+}
+
+async function buscarDespacho(placa) {
+  if (guardandoDespacho) return;
+  limpiarDespacho(false);
+  const solicitud = solicitudDespacho;
+  const sesion = usuarioActivo;
+  const vigente = () => solicitud === solicitudDespacho && sesion === usuarioActivo && panelActivo === 'despacho';
+  el('estado-despacho').textContent = 'Consultando vehículo y tarifas…';
+  try {
+    const { vehiculo, ofertas } = await api(`operador/despacho?${new URLSearchParams({ placa })}`);
+    if (!vigente()) return;
+    vehiculoDespacho = vehiculo;
+    ofertasDespacho = [...new Map(ofertas.map(oferta => [oferta.surtidor, oferta])).values()];
+    el('placa-despacho').value = vehiculo.placa;
+    el('ficha-despacho').replaceChildren(fichaDetalle(fichaVehiculoOperador(vehiculo)));
+    el('estado-despacho').textContent = '';
+    if (!ofertas.length) {
+      el('indicacion-despacho').textContent = vehiculo.estado !== 'ACTIVO' ? 'El vehículo está inactivo.'
+        : !vehiculo.propietario_id ? 'El vehículo requiere titularidad vigente en RUAT.'
+        : 'La estación no tiene un surtidor compatible con precio vigente para este vehículo.';
+      return;
+    }
+    el('indicacion-despacho').textContent = '';
+    el('oferta').replaceChildren(...(ofertasDespacho.length > 1 ? [new Option('Selecciona surtidor', '')] : []),
+      ...ofertasDespacho.map(o => new Option(`${o.codigo} · ${o.combustible}`, o.surtidor)));
+    el('campos-despacho').disabled = false;
+    actualizarMonto();
+    (ofertasDespacho.length === 1 ? el('registro').elements.cantidad : el('oferta')).focus();
+  } catch (error) {
+    if (!vigente()) return;
+    el('estado-despacho').textContent = error.message;
+    if (error.status === 404) {
+      el('form-alta-vehiculo').elements.placa.value = placa;
+      el('alta-vehiculo-operador').open = true;
+    }
+  }
+}
+
+function ofertaSeleccionada() {
+  return ofertasDespacho.find(o => String(o.surtidor) === el('oferta').value);
+}
+
+function actualizarMonto() {
+  const solicitud = ++solicitudCotizacion;
+  clearTimeout(timerCotizacion);
+  cotizacionDespacho = null;
+  const oferta = ofertaSeleccionada();
+  const input = el('registro').elements.cantidad;
+  const cantidad = input.valueAsNumber;
+  el('unidad-oferta').textContent = oferta ? `Unidad: ${oferta.unidad}` : '';
+  const aviso = oferta?.capacidad && cantidad > oferta.capacidad
+    ? `Alerta: supera la capacidad de ${formato.format(oferta.capacidad)} L. Reduce la cantidad para continuar.` : '';
+  input.setCustomValidity(aviso);
+  el('alerta-capacidad').textContent = aviso;
+  const boton = el('registro').querySelector('[type="submit"]');
+  boton.disabled = true;
+  const monto = el('monto-despacho');
+  const tramos = el('tramos-despacho');
+  monto.textContent = '';
+  tramos.hidden = true;
+  tramos.replaceChildren();
+  if (!vehiculoDespacho || !oferta || !input.validity.valid || guardandoDespacho || el('campos-despacho').disabled) return;
+  const sesion = usuarioActivo;
+  const body = { vehiculo: vehiculoDespacho.id, surtidor: oferta.surtidor, cantidad: input.value };
+  monto.textContent = 'Calculando el cobro…';
+  timerCotizacion = setTimeout(async () => {
+    const vigente = () => sesion === usuarioActivo && solicitud === solicitudCotizacion;
+    try {
+      const resultado = await api('cargas/cotizacion', { method: 'POST', body: JSON.stringify(body),
+        signal: AbortSignal.timeout(20000) });
+      if (!vigente()) return;
+      cotizacionDespacho = { ...body, cotizacion: resultado.cotizacion };
+      monto.textContent = `Total a cobrar: ${formatoBs.format(resultado.total_bs)} Bs`;
+      tramos.replaceChildren(...resultado.tramos.map(tramo => {
+        const li = document.createElement('li');
+        const tarifa = tramo.codigo === 'SUBVENCIONADO' ? 'Subvencionado' : 'Internacional';
+        li.textContent = `${tarifa}: ${formato.format(tramo.cantidad)} ${resultado.unidad} × ${formatoPrecio.format(tramo.precio_bs)} Bs = ${formatoBs.format(tramo.monto_bs)} Bs`;
+        return li;
+      }));
+      tramos.hidden = false;
+      boton.disabled = false;
+    } catch (error) {
+      if (vigente()) monto.textContent = error.name === 'TimeoutError' ? 'El cálculo tardó demasiado. Pulsa Actualizar cobro.' : error.message;
+    }
+  }, 220);
+}
+
+async function registrarDespacho() {
+  if (guardandoDespacho || !cotizacionDespacho || el('campos-despacho').disabled) return;
+  const sesion = usuarioActivo;
+  const cobro = cotizacionDespacho;
+  guardandoDespacho = true;
+  el('buscar-despacho').toggleAttribute('inert', true);
+  el('registro').toggleAttribute('inert', true);
+  el('resultado-despacho').textContent = '';
+  try {
+    const resultado = await api('cargas', {
+      method: 'POST',
+      body: JSON.stringify(cobro),
+    });
+    if (sesion !== usuarioActivo) return;
+    const estado = el('resultado-despacho');
+    estado.dataset.aviso = 'false';
+    el('fecha-despacho').value = fechaVisible(resultado.fecha);
+    estado.textContent = `Despacho ${resultado.id} guardado. Total: ${formatoBs.format(resultado.monto_bs)} Bs.`;
+    el('registro').elements.cantidad.value = '';
+    actualizarMonto();
+  } catch (error) {
+    if (sesion !== usuarioActivo) return;
+    if (!error.status || error.status >= 500) {
+      const estado = el('resultado-despacho');
+      estado.dataset.aviso = 'true';
+      estado.textContent = `${error.message} Consulta el historial antes de volver a enviar el despacho.`;
+      el('campos-despacho').disabled = true;
+      return;
+    }
+    const estado = el('resultado-despacho');
+    estado.dataset.aviso = 'true';
+    estado.textContent = error.message;
+    cotizacionDespacho = null;
+    el('registro').querySelector('[type="submit"]').disabled = true;
+  } finally {
+    guardandoDespacho = false;
+    el('buscar-despacho').removeAttribute('inert');
+    el('registro').removeAttribute('inert');
+  }
+}
+
+async function cargarOpcionesAlta() {
+  const solicitud = ++solicitudAlta;
+  const sesion = usuarioActivo;
+  const form = el('form-alta-vehiculo');
+  const status = el('estado-alta-vehiculo');
+  const boton = form.querySelector('[type="submit"]');
+  boton.disabled = true;
+  status.textContent = 'Cargando opciones…';
+  try {
+    const opciones = await api('operador/alta-vehiculo/opciones');
+    if (solicitud !== solicitudAlta || sesion !== usuarioActivo) return;
+    for (const [campo, filas] of Object.entries(opciones)) {
+      const select = form.elements[campo];
+      const anterior = select.value;
+      select.replaceChildren(new Option('Selecciona', ''), ...filas.map(f => new Option(f.nombre, f.id)));
+      if (filas.some(f => String(f.id) === anterior)) select.value = anterior;
+    }
+    const disponibles = Object.values(opciones).every(filas => filas.length);
+    status.textContent = disponibles ? '' : 'Faltan opciones de catálogo o combustibles activos en tu estación.';
+    boton.disabled = !disponibles;
+  } catch (error) {
+    if (solicitud === solicitudAlta && sesion === usuarioActivo) status.textContent = error.message;
+  }
+}
+
+async function guardarVehiculoNuevo(data) {
+  const sesion = usuarioActivo;
+  const status = el('estado-alta-vehiculo');
+  status.textContent = 'Guardando vehículo…';
+  try {
+    const body = Object.fromEntries([...data].filter(([, valor]) => valor.trim()));
+    const resultado = await api('operador/alta-vehiculo', { method: 'POST', body: JSON.stringify(body) });
+    if (sesion !== usuarioActivo) return;
+    limpiarDespacho();
+    el('placa-despacho').value = resultado.placa;
+    await buscarDespacho(resultado.placa);
+    if (sesion === usuarioActivo) mensaje(`Vehículo ${resultado.placa} registrado en Oracle.`);
+  } catch (error) {
+    if (sesion === usuarioActivo) status.textContent = error.message;
+  }
+}
+
+async function iniciarConPlaca(placa) {
+  if (guardandoDespacho) return;
+  el('detalle-fila').close();
+  limpiarDespacho();
+  el('placa-despacho').value = placa;
+  await mostrarPanel('despacho', true);
+  await buscarDespacho(placa);
+}
+
+function verVehiculoOperador(fila) {
+  const acciones = fila.estado === 'ACTIVO' && fila.propietario_id
+    ? [botonAdmin('Registrar abastecimiento', () => ejecutar(() => iniciarConPlaca(fila.placa)))] : [];
+  abrirFicha(`Vehículo · ${fila.placa}`, fichaVehiculoOperador(fila), acciones);
+}
+
+async function verPropietarioOperador(fila) {
+  const sesion = usuarioActivo;
+  const contenido = document.createElement('div');
+  contenido.innerHTML = '<h3>Vehículos con titularidad vigente</h3><div id="vehiculos-vinculados-operador" role="status">Consultando vehículos…</div>';
+  abrirFicha(fila.propietario, { ci: fila.ci, vehiculos: fila.vehiculos }, [contenido]);
+  try {
+    const datos = await api(`operador/propietarios/${fila.id}/vehiculos`);
+    if (sesion !== usuarioActivo || !contenido.isConnected || !el('detalle-fila').open) return;
+    const claves = ['placa', 'categoria', 'combustible', 'capacidad', 'titular_desde', 'titular_hasta', 'estado'];
+    tabla('vehiculos-vinculados-operador', claves.map(etiquetaCampo),
+      datos.map(v => claves.map(clave => valorDetalle(clave, v[clave]))),
+      'Sin vehículos vigentes en el alcance de esta estación.', i => verVehiculoOperador(datos[i]));
+  } catch (error) {
+    if (contenido.isConnected) contenido.lastElementChild.textContent = error.message;
+  }
+}
+
+async function consultarOperador(id, consulta = estadosOperador.get(id).consulta, offset = estadosOperador.get(id).offset) {
+  const estado = estadosOperador.get(id);
+  const solicitud = ++estado.solicitud;
+  const sesion = usuarioActivo;
+  const status = el(`estado-${id}`);
+  const lista = `lista-${id}`;
+  const pagina = `pagina-${id}`;
+  const anterior = `anterior-${id}`;
+  const siguiente = `siguiente-${id}`;
+  const propietario = id === 'consulta-propietario';
+  const claves = propietario ? ['propietario', 'ci', 'vehiculos'] : columnasVehiculo;
+  if (!Object.keys(consulta).length) {
+    status.textContent = propietario ? 'Ingresa un CI, nombre o placa.' : 'Ingresa una placa o selecciona un filtro.';
+    el(lista).replaceChildren();
+    el(pagina).textContent = '';
+    el(anterior).disabled = el(siguiente).disabled = true;
+    Object.assign(estado, { consulta, offset });
+    return;
+  }
+  status.textContent = 'Buscando…';
+  try {
+    const datos = await api(`operador/${propietario ? 'propietarios' : 'vehiculos'}?${new URLSearchParams({ ...consulta, offset })}`);
+    if (solicitud !== estado.solicitud || sesion !== usuarioActivo) return;
+    Object.assign(estado, { consulta, offset });
+    status.textContent = '';
+    tabla(lista, claves.map(etiquetaCampo), datos.map(fila => claves.map(clave => valorDetalle(clave, fila[clave]))),
+      'Sin coincidencias para tu estación.', i => propietario ? verPropietarioOperador(datos[i]) : verVehiculoOperador(datos[i]));
+    paginacion(pagina, anterior, siguiente, offset, datos.length);
+  } catch (error) {
+    if (solicitud === estado.solicitud && sesion === usuarioActivo) {
+      status.textContent = `${error.message} Pulsa Buscar para reintentar.`;
+    }
+  }
+}
+
+function prepararOperador() {
+  for (const [id, titulo, filtros] of [
+    ['consulta-vehiculo', 'Consultar vehículo', ['placa', 'marca', 'combustible', 'estado']],
+    ['consulta-propietario', 'Consultar propietario', ['q']],
+  ]) {
+    const section = document.createElement('section');
+    section.id = id;
+    section.hidden = true;
+    section.setAttribute('aria-labelledby', `titulo-${id}`);
+    section.innerHTML = `
+      <div class="section-head"><h1 id="titulo-${id}" tabindex="-1">${titulo}</h1></div>
+      <article class="card">
+        <form id="filtros-${id}"><div class="fields"></div>
+          <div class="filter-actions"><button type="submit" class="primary">Buscar</button>
+          <button id="limpiar-${id}" type="button">Limpiar</button></div></form>
+        <p id="estado-${id}" class="muted" role="status"></p><div id="lista-${id}"></div>
+        <div class="pagination"><button id="anterior-${id}" type="button">Anterior</button>
+        <span id="pagina-${id}" aria-live="polite"></span><button id="siguiente-${id}" type="button">Siguiente</button></div>
+      </article>`;
+    el('despacho').after(section);
+    const form = el(`filtros-${id}`);
+    form.querySelector('.fields').append(...filtros.map(clave => filtroCampo(clave, '', id)));
+    if (id === 'consulta-propietario') {
+      form.elements.q.minLength = 2;
+      form.elements.q.required = true;
+    }
+    estadosOperador.set(id, { consulta: {}, offset: 0, solicitud: 0 });
+    submit(form.id, () => consultarOperador(id, valoresFiltro(form), 0));
+    el(`limpiar-${id}`).onclick = () => {
+      form.reset();
+      consultarOperador(id, {}, 0);
+    };
+    const estado = estadosOperador.get(id);
+    el(`anterior-${id}`).onclick = () => consultarOperador(id, estado.consulta, Math.max(0, estado.offset - paginaTamano));
+    el(`siguiente-${id}`).onclick = () => consultarOperador(id, estado.consulta, estado.offset + paginaTamano);
+  }
+  el('campos-historial').append(...['desde', 'hasta', 'placa', 'titular', 'combustible', 'estado']
+    .map(campo => filtroCampo(campo, '', 'historial-operador')));
+  el('placa-despacho').oninput = sugerirPlacas;
+  el('limpiar-despacho').onclick = () => { limpiarDespacho(); el('placa-despacho').focus(); };
+  el('oferta').onchange = actualizarMonto;
+  el('registro').elements.cantidad.oninput = () => {
+    el('fecha-despacho').value = 'Automática al guardar';
+    el('resultado-despacho').textContent = '';
+    actualizarMonto();
+  };
+  el('alta-vehiculo-operador').ontoggle = () => {
+    if (el('alta-vehiculo-operador').open) {
+      const placa = el('form-alta-vehiculo').elements.placa;
+      if (!placa.value) placa.value = el('placa-despacho').value;
+      cargarOpcionesAlta();
+    }
+  };
+  el('recargar-alta-vehiculo').onclick = cargarOpcionesAlta;
+  submit('form-alta-vehiculo', guardarVehiculoNuevo);
+  submit('buscar-despacho', data => buscarDespacho(data.get('placa').trim()));
+  el('actualizar-cobro').onclick = actualizarMonto;
+  el('registro').onsubmit = event => {
+    event.preventDefault();
+    registrarDespacho();
+  };
+}

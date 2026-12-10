@@ -7,8 +7,9 @@
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="charts.css">
   <script defer src="charts.js"></script>
-  <script defer src="admin.js?v=3"></script>
-  <script defer src="app.js?v=3"></script>
+  <script defer src="admin.js?v=4"></script>
+  <script defer src="operador.js?v=6"></script>
+  <script defer src="app.js?v=5"></script>
 </head>
 <body>
   <main id="acceso" class="access">
@@ -35,6 +36,9 @@
         <strong>Control de combustible</strong>
       </div>
       <nav aria-label="Secciones">
+        <button type="button" data-panel="despacho">Registrar abastecimiento</button>
+        <button type="button" data-panel="consulta-vehiculo">Consultar vehículo</button>
+        <button type="button" data-panel="consulta-propietario">Consultar propietario</button>
         <button type="button" data-panel="dashboard">Dashboard</button>
         <button type="button" data-panel="cargas">Abastecimientos</button>
         <button type="button" data-panel="estaciones">Estaciones</button>
@@ -95,28 +99,75 @@
           </div>
         </section>
 
+        <section id="despacho" aria-labelledby="titulo-despacho" hidden>
+          <div class="section-head"><h1 id="titulo-despacho" tabindex="-1">Registrar abastecimiento</h1></div>
+          <div class="despacho-grid">
+            <article class="card">
+              <h2>Vehículo y titular vigente</h2>
+              <form id="buscar-despacho" class="filter-actions">
+                <label>Placa <input name="placa" id="placa-despacho" list="placas-sugeridas" maxlength="20" minlength="2" required autocomplete="off"></label>
+                <datalist id="placas-sugeridas"></datalist>
+                <button class="primary" type="submit">Buscar</button>
+                <button id="limpiar-despacho" type="button">Limpiar</button>
+              </form>
+              <p id="estado-despacho" class="muted" role="status"></p>
+              <div id="ficha-despacho"></div>
+              <details id="alta-vehiculo-operador">
+                <summary>Registrar vehículo nuevo</summary>
+                <form id="form-alta-vehiculo">
+                  <div class="fields">
+                    <label>Placa <input name="placa" maxlength="20" minlength="2" required></label>
+                    <label>Marca <select name="marca" required></select></label>
+                    <label>Modelo <input name="modelo" maxlength="80" required></label>
+                    <label>Año <input name="anio" type="number" min="1886" max="9999" required></label>
+                    <label>Categoría <select name="categoria" required></select></label>
+                    <label>Tipo de uso <select name="uso" required></select></label>
+                    <label>Combustible <select name="combustible" required></select></label>
+                    <label>Capacidad del tanque (L) <input name="capacidad" type="number" min="0.01" max="9999.99" step="0.01" required></label>
+                    <label>Cilindrada (cc) <input name="cilindrada" type="number" min="1" max="999999"></label>
+                    <label>Número de chasis <input name="chasis" maxlength="30" required></label>
+                    <label>Número de motor <input name="motor" maxlength="30" required></label>
+                    <label>Color <input name="color" maxlength="30"></label>
+                    <label>CI del titular <input name="ci" maxlength="20" required></label>
+                    <label>Nombres <input name="nombres" maxlength="100" required></label>
+                    <label>Apellidos <input name="apellidos" maxlength="100" required></label>
+                    <label>Inscripción RUAT <input name="inscripcion" maxlength="30" required></label>
+                  </div>
+                  <p id="estado-alta-vehiculo" class="muted" role="status"></p>
+                  <button class="primary" type="submit" disabled>Guardar vehículo</button>
+                  <button id="recargar-alta-vehiculo" type="button">Actualizar opciones</button>
+                </form>
+              </details>
+            </article>
+            <article class="card">
+              <h2>Confirmar despacho</h2>
+              <p id="indicacion-despacho" class="muted">Busca una placa para ver los surtidores y tarifas disponibles.</p>
+              <form id="registro">
+                <fieldset id="campos-despacho" class="fields campos-despacho" disabled>
+                  <label>Surtidor <select name="oferta" id="oferta" required><option value="">Busca un vehículo</option></select></label>
+                  <label>Cantidad <small id="unidad-oferta"></small><input name="cantidad" type="number" min="0.01" max="99999999.99" step="0.01" required></label>
+                </fieldset>
+                <label>Fecha y hora (Bolivia) <input id="fecha-despacho" value="Automática al guardar" readonly></label>
+                <p id="monto-despacho" role="status"></p>
+                <ul id="tramos-despacho" hidden></ul>
+                <p id="alerta-capacidad" class="error" role="alert"></p>
+                <button class="primary" type="submit" disabled>Registrar despacho</button>
+                <button id="actualizar-cobro" type="button">Actualizar cobro</button>
+              </form>
+              <p id="resultado-despacho" class="despacho-resultado" role="status"></p>
+            </article>
+          </div>
+        </section>
+
         <section id="cargas" aria-labelledby="titulo-cargas" hidden>
           <div class="section-head">
             <h1 id="titulo-cargas" tabindex="-1">Abastecimientos</h1>
             <p id="alcance-cargas" class="muted"></p>
           </div>
-          <details id="alta-carga" class="card registro" hidden>
-            <summary>Registrar carga vehicular</summary>
-            <form id="registro">
-              <p class="muted">La operación se guarda como despachada en Oracle.</p>
-              <div class="fields">
-                <label>Propietario <select name="propietario" id="propietario" required></select></label>
-                <label>Vehículo <select name="vehiculo" id="vehiculo" required></select></label>
-                <label>Surtidor y tarifa <select name="oferta" id="oferta" required></select></label>
-                <label>Cantidad <small id="unidad-oferta"></small><input name="cantidad" type="number" min="0.01" max="99999999.99" step="0.01" required></label>
-              </div>
-              <button class="primary" type="submit">Registrar carga</button>
-            </form>
-          </details>
           <article class="card">
             <h2>Historial de abastecimientos</h2>
             <form id="filtros-cargas" class="filter-form">
-              <label>Buscar en
+              <label id="campo-historial">Buscar en
                 <select name="campo" id="campo">
                   <option value="todos">Todos los campos</option>
                   <option value="placa">Placa</option>
@@ -125,10 +176,11 @@
                   <option value="trabajador">Trabajador</option>
                 </select>
               </label>
-              <label>Texto de búsqueda
+              <label id="texto-historial">Texto de búsqueda
                 <input name="q" id="buscar" type="search" maxlength="120" placeholder="Placa, nombre o gasolinera">
               </label>
               <div id="campos-cargas" class="fields filter-extra"></div>
+              <div id="campos-historial" class="fields filter-extra"></div>
               <button class="primary" type="submit">Buscar</button>
               <button id="limpiar-cargas" type="button">Limpiar</button>
             </form>

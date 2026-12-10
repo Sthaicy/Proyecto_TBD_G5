@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 import time
+from datetime import datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -50,7 +51,7 @@ def test_frontend_revalidates_html_and_updated_scripts(client):
     page = client.get('/')
     assert page.status_code == 200
     assert page.headers['Cache-Control'] == 'no-cache'
-    for asset in ('admin.js?v=3', 'app.js?v=3'):
+    for asset in ('admin.js?v=4', 'operador.js?v=6', 'app.js?v=5'):
         assert f'src="{asset}"' in page.text
         script = client.get('/' + asset)
         assert script.status_code == 200
@@ -175,7 +176,8 @@ def test_invalid_amounts(client, cantidad):
 
 
 class Output:
-    def getvalue(self): return [1000001]
+    def __init__(self, value): self.value = value
+    def getvalue(self): return [self.value]
 
 
 class Cursor:
@@ -184,7 +186,9 @@ class Cursor:
     def __init__(self, conn): self.conn = conn
     def __enter__(self): return self
     def __exit__(self, *args): pass
-    def var(self, kind): return Output()
+    def var(self, kind):
+        value = datetime(2026, 12, 10, 12) if kind == main.oracledb.DB_TYPE_TIMESTAMP else 1000001
+        return Output(value)
     def execute(self, sql, *args, **kwargs):
         self.conn.sql.append(sql)
         if self.conn.fail_detail and sql.startswith('INSERT INTO detalle'):
@@ -331,26 +335,151 @@ def test_load_search_rejects_unknown_fields_and_long_terms(client):
     assert client.get('/api/cargas', params={'q': 'a' * 121}).status_code == 422
 
 
+def cobro_prueba():
+    tramo = {'codigo': 'INTERNACIONAL', 'precio': 1, 'tarifa': 1,
+             'cantidad': 12.5, 'precio_bs': 3.74, 'monto_bs': 46.75}
+    return {'persona': 2, 'combustible': 1, 'beneficio': None}, {
+        'cotizacion': 'a' * 64, 'regla': None, 'total_bs': 46.75, 'tramos': [tramo],
+    }
+
+
 def test_registration_is_single_transaction(client):
     role('operador'); conn = Connection()
-    with use_connection(conn), patch.object(main.db, 'rows', return_value=[{'persona': 2, 'combustible': 1, 'tarifa': 1, 'precio_bs': 3.74}]):
+    with (
+        use_connection(conn),
+        patch.object(main, 'cotizar', return_value=cobro_prueba()),
+        patch.object(main, 'evaluar', return_value=0),
+    ):
         response = client.post('/api/cargas', headers=HEADERS,
-            json={'vehiculo': 1, 'surtidor': 1, 'precio': 1, 'cantidad': '12.50'})
+            json={'vehiculo': 1, 'surtidor': 1, 'cantidad': '12.50', 'cotizacion': 'a' * 64})
     assert response.status_code == 201
     assert response.json()['id'] == 1000001
+    assert response.json()['fecha'] == '2026-12-10T12:00:00'
+    assert response.json()['monto_bs'] == 46.75
     assert conn.commits == 1
     inserts = [sql for sql in conn.sql if sql.startswith('INSERT')]
     assert len(inserts) == 3
     assert 'carga_vehicular' in inserts[1]
+    assert 'LOCALTIMESTAMP' in inserts[0]
+
+
+def test_dispatch_over_capacity_is_rejected_before_insert(client):
+    role('operador'); conn = Connection()
+    with use_connection(conn), patch.object(main.db, 'rows', return_value=[{'capacidad': 20}]):
+        response = client.post('/api/cargas', headers=HEADERS,
+            json={'vehiculo': 1, 'surtidor': 1, 'precio': 1, 'cantidad': '20.01'})
+    assert response.status_code == 409
+    assert 'capacidad' in response.json()['detail']
+    assert conn.commits == 0
+    assert not any(sql.startswith('INSERT') for sql in conn.sql)
+
+
+def test_dispatch_alert_blocks_and_rolls_back(client):
+    role('operador'); conn = Connection()
+    with use_connection(conn), patch.object(main, 'cotizar', return_value=cobro_prueba()):
+        response = client.post('/api/cargas', headers=HEADERS,
+            json={'vehiculo': 1, 'surtidor': 1, 'cantidad': '12.50', 'cotizacion': 'a' * 64})
+    assert response.status_code == 409
+    assert 'INSERT INTO alerta' in conn.sql[-1]
+    assert conn.commits == 0 and conn.rollbacks == 1
+
+
+def test_dispatch_rejects_client_timestamp(client):
+    role('operador')
+    response = client.post('/api/cargas', headers=HEADERS,
+        json={'vehiculo': 1, 'surtidor': 1, 'precio': 1, 'cantidad': 20, 'fecha': '2026-12-09T12:00:00'})
+    assert response.status_code == 422
+
+
+def test_operator_can_register_new_vehicle_with_ruat(client):
+    role('operador'); conn = Connection()
+    datos = dict(placa='AB-12', marca=1, categoria=2, uso=3, combustible=4, modelo='Modelo',
+        anio=2026, capacidad='45.00', chasis='CH1', motor='MO1', ci='789456', nombres='Ana',
+        apellidos='Prueba', inscripcion='RUAT-1')
+    with use_connection(conn), patch.object(main.db, 'rows', side_effect=[[], [{'id': 4}], []]):
+        response = client.post('/api/operador/alta-vehiculo', headers=HEADERS, json=datos)
+    assert response.status_code == 201 and response.json() == {'placa': 'AB12'}
+    assert any('INSERT INTO registro_ruat' in sql for sql in conn.sql)
+    assert conn.commits == 1
+
+
+def test_operator_plate_lookup_only_uses_assigned_station(client):
+    role('operador', station=14)
+    with use_connection(Connection()), patch.object(main.db, 'rows', return_value=[]) as rows:
+        response = client.get('/api/operador/placas', params={'q': 'a-1%'})
+    assert response.json() == []
+    assert rows.call_args.kwargs == {'prefijo': 'A1\\%%', 'estacion': 14}
+    assert 's.id_estacion=:estacion' in rows.call_args.args[1]
+
+
+def test_operator_draft_returns_station_offers_and_denies_other_roles(client):
+    role('administrador')
+    assert client.get('/api/operador/despacho', params={'placa': 'AB-12'}).status_code == 403
+    role('operador', station=14)
+    ficha = {'id': 1, 'placa': 'AB12', 'estado': 'ACTIVO', 'propietario_id': 2}
+    with use_connection(Connection()), patch.object(main.db, 'rows', side_effect=[[ficha], []]) as rows:
+        response = client.get('/api/operador/despacho', params={'placa': 'ab-12'})
+    assert response.json() == {'vehiculo': ficha, 'ofertas': []}
+    assert rows.call_args_list[0].kwargs == {'placa': 'AB12', 'estacion': 14}
+    assert rows.call_args_list[1].kwargs == {'vehiculo': 1, 'estacion': 14}
+
+
+def test_failed_rule_evaluation_rolls_back_dispatch():
+    conn = Connection()
+    with (
+        use_connection(conn),
+        patch.object(main, 'cotizar', return_value=cobro_prueba()),
+        patch.object(main, 'evaluar', side_effect=RuntimeError),
+    ):
+        with pytest.raises(RuntimeError):
+            main.registrar(main.Carga(vehiculo=1, surtidor=1, cantidad='12.50', cotizacion='a' * 64),
+                           {'id': 7, 'rol': 'operador', 'estacion': 1})
+    assert conn.commits == 0 and conn.rollbacks == 1
 
 
 def test_partial_load_is_not_committed():
     conn = Connection(fail_detail=True)
-    with use_connection(conn), patch.object(main.db, 'rows', return_value=[{'persona': 2, 'combustible': 1, 'tarifa': 1, 'precio_bs': 3.74}]):
+    with use_connection(conn), patch.object(main, 'cotizar', return_value=cobro_prueba()):
         with pytest.raises(RuntimeError):
-            main.registrar(main.Carga(vehiculo=1, surtidor=1, precio=1, cantidad=10),
+            main.registrar(main.Carga(vehiculo=1, surtidor=1, cantidad='12.50', cotizacion='a' * 64),
                 {'id': 7, 'rol': 'operador', 'estacion': 1})
     assert conn.commits == 0 and conn.rollbacks == 1
+
+
+def test_dispatch_splits_tariffs_and_revalidates_quote(client):
+    role('operador'); conn = Connection()
+    ctx = dict(persona=2, combustible=1, beneficio=3, capacidad=60, unidad='L',
+               categoria=1, uso=1, departamento=1, zona='URBANA')
+    precios = [
+        {'codigo': 'SUBVENCIONADO', 'id': 1, 'tarifa': 1, 'precio_bs': 3.74},
+        {'codigo': 'INTERNACIONAL', 'id': 2, 'tarifa': 2, 'precio_bs': 7.5},
+    ]
+    filas = [[ctx], [{'id': 9, 'limite': 40, 'dias': 30}], [{'cantidad': 35}], precios]
+    datos = {'vehiculo': 1, 'surtidor': 1, 'cantidad': '10'}
+    with use_connection(conn), patch.object(main.db, 'rows', side_effect=filas):
+        respuesta = client.post('/api/cargas/cotizacion', headers=HEADERS, json=datos)
+    assert respuesta.status_code == 200
+    cotizacion = respuesta.json()
+    assert [(x['codigo'], x['cantidad'], x['monto_bs']) for x in cotizacion['tramos']] == [
+        ('SUBVENCIONADO', 5, 18.7), ('INTERNACIONAL', 5, 37.5),
+    ]
+    assert cotizacion['total_bs'] == 56.2 and conn.commits == 0
+
+    with (
+        use_connection(conn),
+        patch.object(main.db, 'rows', side_effect=filas),
+        patch.object(main, 'evaluar', return_value=0),
+    ):
+        respuesta = client.post('/api/cargas', headers=HEADERS, json={**datos, 'cotizacion': cotizacion['cotizacion']})
+    assert respuesta.status_code == 201 and respuesta.json()['monto_bs'] == 56.2
+    assert len([sql for sql in conn.sql if sql.startswith('INSERT INTO detalle_transaccion')]) == 2
+    assert conn.commits == 1
+
+    filas[2] = [{'cantidad': 36}]
+    with use_connection(conn), patch.object(main.db, 'rows', side_effect=filas):
+        respuesta = client.post('/api/cargas', headers=HEADERS, json={**datos, 'cotizacion': cotizacion['cotizacion']})
+    assert respuesta.status_code == 409
+    assert conn.commits == 1
 
 
 def test_other_station_denied(client):
