@@ -7,9 +7,9 @@
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="charts.css">
   <script defer src="charts.js"></script>
-  <script defer src="admin.js?v=4"></script>
-  <script defer src="operador.js?v=6"></script>
-  <script defer src="app.js?v=5"></script>
+  <script defer src="admin.js?v=5"></script>
+  <script defer src="operador.js?v=7"></script>
+  <script defer src="app.js?v=6"></script>
 </head>
 <body>
   <main id="acceso" class="access">
@@ -197,7 +197,7 @@
         <section id="alertas" aria-labelledby="titulo-alertas" hidden>
           <div class="section-head">
             <h1 id="titulo-alertas" tabindex="-1">Alertas de abastecimiento</h1>
-            <p id="alcance-alertas" class="muted"></p>
+            <p id="alcance-alertas" class="muted"></p><p id="actualizacion-alertas" class="muted" role="status">Actualización automática cada 5 segundos.</p>
           </div>
           <article class="card">
             <form id="filtros-alertas">
@@ -231,6 +231,9 @@
               <label>Observación <textarea name="observacion" required maxlength="400" rows="3"></textarea></label>
               <button class="primary" type="submit">Guardar revisión</button>
             </form>
+            <h3>Operaciones que originaron la alerta</h3>
+            <div id="operaciones-alerta"></div>
+            <button type="button" id="mas-evidencia">Cargar más operaciones</button>
             <h3>Historial de la alerta</h3>
             <div id="historial"></div>
           </dialog>

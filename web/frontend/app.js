@@ -247,7 +247,7 @@ async function cargarCargas(consulta = consultaCargas) {
   }
 }
 
-async function cargarAlertas(agregar = false, consulta = consultaAlertas) {
+async function cargarAlertas(agregar = false, consulta = consultaAlertas, automatico = false) {
   const solicitud = ++solicitudAlertas;
   const sesion = usuarioActivo;
   const offset = agregar ? offsetAlertas + paginaTamano : 0;
@@ -256,7 +256,7 @@ async function cargarAlertas(agregar = false, consulta = consultaAlertas) {
   if (solicitud !== solicitudAlertas || sesion !== usuarioActivo) return;
   offsetAlertas = offset;
   consultaAlertas = consulta;
-  if (!agregar) cerrarDetalle();
+  if (!agregar && !automatico) cerrarDetalle();
   listaAlertas = agregar ? listaAlertas.concat(datos) : datos;
   el('alertas-mas').hidden = datos.length < paginaTamano;
   tabla('lista-alertas', ['Fecha (Bolivia)', 'ID', 'Tipo', 'Nivel', 'Estado', 'Placa', 'Estación', 'Analista', 'Días transcurridos'],
@@ -280,6 +280,21 @@ async function mostrarDetalle(alerta) {
   el('titulo-alerta').focus();
   const vigente = () => solicitud === solicitudDetalle && sesion === usuarioActivo && el('detalle').open;
   try {
+    el('operaciones-alerta').textContent = 'Cargando operaciones…';
+    let evidenciaOffset = 0;
+    let evidenciaFilas = [];
+    const cargarEvidencia = async () => {
+      const operaciones = await api(`alertas/${alerta.id}/operaciones?offset=${evidenciaOffset}`);
+      if (!vigente()) return;
+      evidenciaFilas = evidenciaFilas.concat(operaciones);
+      tabla('operaciones-alerta', ['ID', 'Fecha', 'Placa', 'Estación', 'Cantidad', 'Unidad'],
+        evidenciaFilas.map(o => [o.id, fechaVisible(o.fecha), o.placa, o.estacion, formato.format(o.cantidad), o.unidad]));
+      el('mas-evidencia').hidden = operaciones.length < paginaTamano;
+      evidenciaOffset += operaciones.length;
+    };
+    el('mas-evidencia').hidden = true;
+    el('mas-evidencia').onclick = () => ejecutar(cargarEvidencia);
+    await cargarEvidencia();
     const historial = await api(`alertas/${alerta.id}/historial`);
     if (vigente()) tabla('historial', ['Fecha (Bolivia)', 'Usuario', 'Estado', 'Observación'],
       historial.map(h => [fechaVisible(h.fecha), h.actor, insignia(h.estado), h.nota]),
@@ -539,3 +554,26 @@ iniciar().catch(error => {
   if (usuarioActivo) mensaje(error.message, true);
   else if (error.status !== 401) el('error-acceso').textContent = error.message;
 });
+
+// Poll only the active alert/dashboard panel; preserve the reviewer modal and filters.
+let actualizandoAutomatico = false;
+setInterval(async () => {
+  const sesion = usuarioActivo;
+  if (!sesion || document.hidden || actualizandoAutomatico ||
+      !['supervisor', 'analista', 'administrador'].includes(sesion.rol)) return;
+  if (!['alertas', 'dashboard'].includes(panelActivo)) return;
+  actualizandoAutomatico = true;
+  try {
+    if (panelActivo === 'alertas') await cargarAlertas(false, consultaAlertas, true);
+    else await cargarDashboard();
+    if (sesion === usuarioActivo) {
+      const estado = el('actualizacion-alertas');
+      if (estado) estado.textContent = 'Actualizado: ' + new Date().toLocaleTimeString('es-BO');
+    }
+  } catch (error) {
+    if (sesion === usuarioActivo) {
+      const estado = el('actualizacion-alertas');
+      if (estado) estado.textContent = 'No se pudo actualizar: ' + error.message;
+    }
+  } finally { actualizandoAutomatico = false; }
+}, 5000);

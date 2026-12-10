@@ -1,0 +1,273 @@
+-- Migracion adicional. Ejecutar como FUEL_APP en FREEPDB1, no recrear el esquema.
+SET SERVEROUTPUT ON
+SET DEFINE OFF
+WHENEVER OSERROR EXIT FAILURE ROLLBACK
+WHENEVER SQLERROR EXIT FAILURE ROLLBACK
+BEGIN
+  IF USER<>'FUEL_APP' OR SYS_CONTEXT('USERENV','CON_NAME')<>'FREEPDB1' THEN
+    RAISE_APPLICATION_ERROR(-20230,'Usar FUEL_APP en FREEPDB1.');
+  END IF;
+END;
+/
+DECLARE n NUMBER;
+BEGIN
+  SELECT COUNT(*) INTO n FROM user_tables WHERE table_name='ALERTA_OPERACION';
+  IF n=0 THEN
+    EXECUTE IMMEDIATE 'CREATE TABLE alerta_operacion (
+      id_alerta NUMBER NOT NULL REFERENCES alerta(id_alerta),
+      id_transaccion NUMBER NOT NULL REFERENCES transaccion(id_transaccion),
+      CONSTRAINT pk_alerta_operacion PRIMARY KEY(id_alerta,id_transaccion))';
+    EXECUTE IMMEDIATE 'CREATE INDEX ix_ao_transaccion ON alerta_operacion(id_transaccion)';
+  END IF;
+END;
+/
+INSERT INTO unidad_medida(nombre,simbolo)
+SELECT 'Unidad','u' FROM dual WHERE NOT EXISTS
+ (SELECT 1 FROM unidad_medida WHERE UPPER(nombre) IN ('UNIDAD','UNIDADES') OR UPPER(simbolo) IN ('U','UN','UND'));
+MERGE INTO tipo_regla t USING (
+ SELECT 'MULTIPLES_ESTACIONES' codigo,'ESTACIONES' unidad,'Numero de estaciones distintas por vehiculo y ventana' descripcion FROM dual UNION ALL
+ SELECT 'CAPACIDAD_ACUMULADA','PORCENTAJE','Porcentaje de capacidad adquirido en una ventana; 200 equivale al doble' FROM dual UNION ALL
+ SELECT 'CONSUMO_ESPERADO','PORCENTAJE','Porcentaje adicional sobre referencia ficticia por categoria, uso y cilindrada' FROM dual UNION ALL
+ SELECT 'CONCENTRACION_PROPIETARIO','LITROS','Litros adquiridos por una persona con varios vehiculos en una ventana' FROM dual
+) s ON(t.codigo=s.codigo)
+WHEN NOT MATCHED THEN INSERT(codigo,categoria,unidad_valor,descripcion)
+ VALUES(s.codigo,'ANOMALIA',s.unidad,s.descripcion);
+COMMIT;
+
+CREATE OR REPLACE PROCEDURE validar_parametros_alerta(
+ p_tipo NUMBER,p_periodo NUMBER,p_umbral NUMBER,p_limite VARCHAR2,p_accion VARCHAR2
+) AUTHID DEFINER AS
+ v_codigo tipo_regla.codigo%TYPE; v_unidad tipo_regla.unidad_valor%TYPE; v_dias NUMBER;
+BEGIN
+ SELECT codigo,unidad_valor INTO v_codigo,v_unidad FROM tipo_regla WHERE id_tipo_regla=p_tipo;
+ IF p_umbral IS NULL OR p_umbral<=0 OR p_limite IS NULL OR p_limite<>'INDIVIDUAL' THEN
+   RAISE_APPLICATION_ERROR(-20231,'Umbral positivo y limite INDIVIDUAL requeridos.'); END IF;
+ IF v_codigo='CUPO_SUBVENCIONADO' THEN
+   IF p_accion IS NULL OR p_accion<>'COBRAR_EXCEDENTE' THEN
+     RAISE_APPLICATION_ERROR(-20231,'El cupo requiere COBRAR_EXCEDENTE.'); END IF;
+ ELSIF v_codigo NOT IN ('CAPACIDAD_TANQUE','LIMITE_VOLUMEN','LIMITE_FRECUENCIA','MAX_VEHICULOS',
+   'MULTIPLES_ESTACIONES','CAPACIDAD_ACUMULADA','GEOLOCALIZACION','CONSUMO_ESPERADO','CONCENTRACION_PROPIETARIO')
+   OR p_accion IS NULL OR p_accion<>'GENERAR_ALERTA' THEN
+   RAISE_APPLICATION_ERROR(-20231,'Tipo o accion no soportados por el motor.');
+ END IF;
+ IF (v_codigo IN ('CAPACIDAD_TANQUE','CAPACIDAD_ACUMULADA','CONSUMO_ESPERADO') AND v_unidad<>'PORCENTAJE')
+ OR (v_codigo IN ('LIMITE_VOLUMEN','CONCENTRACION_PROPIETARIO','CUPO_SUBVENCIONADO') AND v_unidad<>'LITROS')
+ OR (v_codigo='LIMITE_FRECUENCIA' AND v_unidad<>'CARGAS')
+ OR (v_codigo='MULTIPLES_ESTACIONES' AND v_unidad<>'ESTACIONES')
+ OR (v_codigo='MAX_VEHICULOS' AND v_unidad<>'VEHICULOS')
+ OR (v_codigo='GEOLOCALIZACION' AND v_unidad<>'FACTOR') THEN
+   RAISE_APPLICATION_ERROR(-20231,'Unidad incompatible con el tipo de regla.'); END IF;
+ IF v_codigo NOT IN ('CAPACIDAD_TANQUE','MAX_VEHICULOS') THEN
+   IF p_periodo IS NULL THEN RAISE_APPLICATION_ERROR(-20231,'Selecciona un periodo para esta regla.'); END IF;
+   SELECT dias INTO v_dias FROM tipo_periodo WHERE id_tipo_periodo=p_periodo;
+   IF v_dias IS NULL OR v_dias<=0 THEN RAISE_APPLICATION_ERROR(-20231,'El periodo debe tener dias positivos.'); END IF;
+ END IF;
+ IF v_codigo IN ('LIMITE_FRECUENCIA','MULTIPLES_ESTACIONES','MAX_VEHICULOS') AND p_umbral<>TRUNC(p_umbral) THEN
+   RAISE_APPLICATION_ERROR(-20231,'El limite de conteo debe ser entero.'); END IF;
+EXCEPTION WHEN NO_DATA_FOUND THEN RAISE_APPLICATION_ERROR(-20231,'Tipo o periodo inexistente.');
+END;
+/
+CREATE OR REPLACE TRIGGER trg_validar_motor_regla
+BEFORE INSERT OR UPDATE OF id_tipo_regla,id_tipo_periodo,valor_limite,tipo_limite,accion ON regla
+FOR EACH ROW
+BEGIN
+ validar_parametros_alerta(:NEW.id_tipo_regla,:NEW.id_tipo_periodo,:NEW.valor_limite,:NEW.tipo_limite,:NEW.accion);
+END;
+/
+
+CREATE OR REPLACE FUNCTION fn_volumen_vehiculo(
+ p_vehiculo NUMBER,p_combustible NUMBER,p_inicio TIMESTAMP,p_fin TIMESTAMP,p_tx NUMBER
+) RETURN NUMBER AUTHID DEFINER AS v_total NUMBER;
+BEGIN
+ SELECT NVL(SUM(d.cantidad),0) INTO v_total FROM transaccion t
+ JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
+ JOIN detalle_transaccion d ON d.id_transaccion=t.id_transaccion
+ WHERE cv.id_vehiculo=p_vehiculo AND d.id_combustible=p_combustible AND t.estado_despacho='DESPACHADA'
+ AND t.fecha_hora>p_inicio AND (t.fecha_hora<p_fin OR(t.fecha_hora=p_fin AND t.id_transaccion<=p_tx));
+ RETURN v_total;
+END;
+/
+
+CREATE OR REPLACE PROCEDURE evaluar_alertas_venta(p_tx IN NUMBER,p_generadas OUT NUMBER)
+AUTHID DEFINER AS
+ v_veh NUMBER; v_persona NUMBER; v_fecha TIMESTAMP; v_comb NUMBER; v_cantidad NUMBER;
+ v_cap NUMBER; v_unidad NUMBER; v_simbolo VARCHAR2(10); v_tipo NUMBER; v_uso NUMBER;
+ v_cilindrada NUMBER; v_departamento NUMBER; v_zona VARCHAR2(10); v_municipio NUMBER;
+ v_inicio TIMESTAMP; v_observado NUMBER; v_umbral NUMBER; v_alerta NUMBER; v_ref NUMBER;
+ v_unidad_eval NUMBER; v_unidad_conteo NUMBER; v_unidad_min NUMBER; v_detalle VARCHAR2(400);
+ v_anterior NUMBER; v_anterior_fecha TIMESTAMP; v_origen NUMBER; v_viaje NUMBER;
+ v_esperado NUMBER; v_minutos NUMBER; v_num NUMBER; v_dummy NUMBER;
+BEGIN
+ p_generadas:=0;
+ SELECT cv.id_vehiculo,t.id_persona,t.fecha_hora,t.id_combustible,cv.capacidad_aplicada_lt,
+        c.id_unidad,u.simbolo,f.id_tipo_vehiculo,v.id_tipo_uso,f.cilindrada_cc,m.id_departamento,m.zona,m.id_municipio
+ INTO v_veh,v_persona,v_fecha,v_comb,v_cap,v_unidad,v_simbolo,v_tipo,v_uso,v_cilindrada,v_departamento,v_zona,v_municipio
+ FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
+ JOIN vehiculo v ON v.id_vehiculo=cv.id_vehiculo JOIN ficha_aduana f ON f.id_ficha=v.id_ficha
+ JOIN combustible c ON c.id_combustible=t.id_combustible JOIN unidad_medida u ON u.id_unidad=c.id_unidad
+ JOIN surtidor s ON s.id_surtidor=t.id_surtidor JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
+ JOIN municipio m ON m.id_municipio=e.id_municipio
+ WHERE t.id_transaccion=p_tx AND t.estado_despacho='DESPACHADA';
+ -- Mismo orden de bloqueo que el backend: vehiculo, despues persona.
+ SELECT id_vehiculo INTO v_dummy FROM vehiculo WHERE id_vehiculo=v_veh FOR UPDATE;
+ SELECT id_persona INTO v_dummy FROM persona WHERE id_persona=v_persona FOR UPDATE;
+ SELECT NVL(SUM(cantidad),0) INTO v_cantidad FROM detalle_transaccion WHERE id_transaccion=p_tx;
+ IF v_cantidad<=0 THEN RAISE_APPLICATION_ERROR(-20232,'La venta requiere detalles completos.'); END IF;
+ SELECT MIN(id_unidad) INTO v_unidad_conteo FROM unidad_medida
+ WHERE UPPER(nombre) IN ('UNIDAD','UNIDADES') OR UPPER(simbolo) IN ('U','UN','UND');
+ SELECT MIN(id_unidad) INTO v_unidad_min FROM unidad_medida WHERE simbolo='min';
+
+ FOR r IN (
+ SELECT r.*,tr.codigo,tp.dias FROM regla r JOIN tipo_regla tr ON tr.id_tipo_regla=r.id_tipo_regla
+ LEFT JOIN tipo_periodo tp ON tp.id_tipo_periodo=r.id_tipo_periodo
+ WHERE r.estado='ACTIVA' AND r.accion='GENERAR_ALERTA' AND r.tipo_limite='INDIVIDUAL'
+ AND r.vigente_desde<=v_fecha AND (r.vigente_hasta IS NULL OR r.vigente_hasta>v_fecha)
+ AND (r.id_tipo_vehiculo IS NULL OR r.id_tipo_vehiculo=v_tipo)
+ AND (r.id_tipo_uso IS NULL OR r.id_tipo_uso=v_uso)
+ AND (r.id_departamento IS NULL OR r.id_departamento=v_departamento)
+ AND (r.zona IS NULL OR r.zona=v_zona)
+ AND (NOT EXISTS(SELECT 1 FROM regla_combustible rc WHERE rc.id_regla=r.id_regla)
+   OR EXISTS(SELECT 1 FROM regla_combustible rc WHERE rc.id_regla=r.id_regla AND rc.id_combustible=v_comb))
+ ORDER BY r.id_regla FOR UPDATE OF r.estado
+ ) LOOP
+  validar_parametros_alerta(r.id_tipo_regla,r.id_tipo_periodo,r.valor_limite,r.tipo_limite,r.accion);
+  v_inicio:=v_fecha-NUMTODSINTERVAL(NVL(r.dias,0),'DAY');
+  v_observado:=NULL; v_umbral:=r.valor_limite; v_unidad_eval:=v_unidad;
+  v_ref:=NULL; v_anterior:=NULL;
+  v_detalle:=SUBSTR(r.codigo||' / version '||r.version_num||'. ',1,180);
+  CASE r.codigo
+   WHEN 'CAPACIDAD_TANQUE' THEN
+    IF v_simbolo='L' AND v_cap>0 THEN v_observado:=v_cantidad; v_umbral:=v_cap*r.valor_limite/100; END IF;
+   WHEN 'LIMITE_VOLUMEN' THEN
+    IF v_simbolo='L' THEN v_observado:=fn_volumen_vehiculo(v_veh,v_comb,v_inicio,v_fecha,p_tx); END IF;
+   WHEN 'CAPACIDAD_ACUMULADA' THEN
+    IF v_simbolo='L' AND v_cap>0 THEN
+     v_observado:=fn_volumen_vehiculo(v_veh,v_comb,v_inicio,v_fecha,p_tx); v_umbral:=v_cap*r.valor_limite/100;
+    END IF;
+   WHEN 'LIMITE_FRECUENCIA' THEN
+    SELECT COUNT(*) INTO v_observado FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
+    WHERE cv.id_vehiculo=v_veh AND t.id_combustible=v_comb AND t.estado_despacho='DESPACHADA'
+    AND t.fecha_hora>v_inicio AND (t.fecha_hora<v_fecha OR(t.fecha_hora=v_fecha AND t.id_transaccion<=p_tx));
+    v_unidad_eval:=v_unidad_conteo;
+   WHEN 'MULTIPLES_ESTACIONES' THEN
+    SELECT COUNT(DISTINCT s.id_estacion) INTO v_observado FROM transaccion t
+    JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion JOIN surtidor s ON s.id_surtidor=t.id_surtidor
+    WHERE cv.id_vehiculo=v_veh AND t.id_combustible=v_comb AND t.estado_despacho='DESPACHADA'
+    AND t.fecha_hora>v_inicio AND (t.fecha_hora<v_fecha OR(t.fecha_hora=v_fecha AND t.id_transaccion<=p_tx));
+    v_unidad_eval:=v_unidad_conteo;
+   WHEN 'MAX_VEHICULOS' THEN
+    SELECT COUNT(DISTINCT id_vehiculo) INTO v_observado FROM registro_ruat
+    WHERE id_persona=v_persona AND fecha_inicio<=v_fecha AND(fecha_fin IS NULL OR fecha_fin>v_fecha);
+    v_unidad_eval:=v_unidad_conteo;
+   WHEN 'CONCENTRACION_PROPIETARIO' THEN
+    IF v_simbolo='L' THEN
+     SELECT COUNT(DISTINCT cv.id_vehiculo),NVL(SUM(d.cantidad),0) INTO v_num,v_observado
+     FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
+     JOIN detalle_transaccion d ON d.id_transaccion=t.id_transaccion
+     WHERE t.id_persona=v_persona AND t.estado_despacho='DESPACHADA' AND d.id_combustible=v_comb
+     AND t.fecha_hora>v_inicio AND(t.fecha_hora<v_fecha OR(t.fecha_hora=v_fecha AND t.id_transaccion<=p_tx));
+     IF v_num<2 THEN v_observado:=NULL; END IF;
+    END IF;
+   WHEN 'CONSUMO_ESPERADO' THEN
+    IF v_simbolo='L' THEN
+     BEGIN
+      SELECT id_referencia,cantidad_esperada,periodo_minutos INTO v_ref,v_esperado,v_minutos
+      FROM referencia_consumo WHERE id_tipo_vehiculo=v_tipo AND id_tipo_uso=v_uso AND id_combustible=v_comb
+      AND v_cilindrada BETWEEN cilindrada_desde AND cilindrada_hasta
+      AND vigente_desde<=v_fecha AND(vigente_hasta IS NULL OR vigente_hasta>v_fecha);
+      v_observado:=fn_volumen_vehiculo(v_veh,v_comb,v_inicio,v_fecha,p_tx);
+      v_umbral:=v_esperado*(r.dias*1440/v_minutos)*(1+r.valor_limite/100);
+     EXCEPTION WHEN NO_DATA_FOUND THEN NULL;
+     END;
+    END IF;
+   WHEN 'GEOLOCALIZACION' THEN
+    BEGIN
+     SELECT id_transaccion,fecha_hora,id_municipio INTO v_anterior,v_anterior_fecha,v_origen FROM (
+       SELECT t.id_transaccion,t.fecha_hora,e.id_municipio FROM transaccion t
+       JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion JOIN surtidor s ON s.id_surtidor=t.id_surtidor
+       JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
+       WHERE cv.id_vehiculo=v_veh AND t.estado_despacho='DESPACHADA' AND t.fecha_hora>v_inicio
+       AND(t.fecha_hora<v_fecha OR(t.fecha_hora=v_fecha AND t.id_transaccion<p_tx))
+       ORDER BY t.fecha_hora DESC,t.id_transaccion DESC) WHERE ROWNUM=1;
+     IF v_origen<>v_municipio THEN
+      SELECT tiempo_min_minutos INTO v_viaje FROM tiempo_viaje
+       WHERE id_origen=v_origen AND id_destino=v_municipio AND fecha_actualizacion<=v_fecha;
+      v_observado:=(CAST(v_fecha AS DATE)-CAST(v_anterior_fecha AS DATE))*1440;
+      v_umbral:=v_viaje*r.valor_limite; v_inicio:=v_anterior_fecha; v_unidad_eval:=v_unidad_min;
+     ELSE v_observado:=NULL;
+     END IF;
+    EXCEPTION WHEN NO_DATA_FOUND THEN v_observado:=NULL;
+    END;
+   ELSE RAISE_APPLICATION_ERROR(-20231,'Tipo no implementado.');
+  END CASE;
+  IF v_observado IS NOT NULL AND ((r.codigo='GEOLOCALIZACION' AND v_observado<v_umbral)
+     OR(r.codigo<>'GEOLOCALIZACION' AND v_observado>v_umbral)) THEN
+   IF v_unidad_eval IS NULL THEN RAISE_APPLICATION_ERROR(-20232,'Falta unidad de evaluacion del motor.'); END IF;
+   v_detalle:=SUBSTR(v_detalle||'Observado '||TO_CHAR(ROUND(v_observado,4))||'; umbral '||TO_CHAR(ROUND(v_umbral,4))||
+     '. Ventana '||TO_CHAR(v_inicio,'YYYY-MM-DD HH24:MI:SS')||' a '||TO_CHAR(v_fecha,'YYYY-MM-DD HH24:MI:SS')||
+     '. Requiere revision, no demuestra fraude.',1,400);
+   BEGIN
+    INSERT INTO alerta(id_regla,id_transaccion,id_vehiculo,fecha,nivel,detalle,estado,
+     valor_observado,valor_umbral_aplicado,id_unidad_evaluacion,inicio_ventana,fin_ventana,
+     id_referencia,clave_deteccion,origen_evidencia)
+    VALUES(r.id_regla,p_tx,v_veh,v_fecha,'ALTA',v_detalle,'PENDIENTE',ROUND(v_observado,4),ROUND(v_umbral,4),
+     v_unidad_eval,v_inicio,v_fecha,v_ref,'MOTOR:'||p_tx||':'||r.id_regla,'CALCULADA') RETURNING id_alerta INTO v_alerta;
+    p_generadas:=p_generadas+1;
+    INSERT INTO alerta_operacion(id_alerta,id_transaccion)
+    SELECT v_alerta,t.id_transaccion FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
+    WHERE t.estado_despacho='DESPACHADA'
+     AND ((r.codigo='CONCENTRACION_PROPIETARIO' AND t.id_persona=v_persona) OR
+          (r.codigo<>'CONCENTRACION_PROPIETARIO' AND cv.id_vehiculo=v_veh))
+     AND (r.codigo='GEOLOCALIZACION' OR t.id_combustible=v_comb)
+     AND ((r.codigo IN ('CAPACIDAD_TANQUE','MAX_VEHICULOS') AND t.id_transaccion=p_tx)
+       OR(r.codigo='GEOLOCALIZACION' AND t.id_transaccion IN(p_tx,v_anterior))
+       OR(r.codigo NOT IN('CAPACIDAD_TANQUE','MAX_VEHICULOS','GEOLOCALIZACION') AND t.fecha_hora>v_inicio
+           AND(t.fecha_hora<v_fecha OR(t.fecha_hora=v_fecha AND t.id_transaccion<=p_tx))));
+   EXCEPTION WHEN DUP_VAL_ON_INDEX THEN
+    -- Solo es idempotente si la alerta ya existe; otros duplicados deben fallar.
+    SELECT COUNT(*) INTO v_num FROM alerta WHERE clave_deteccion='MOTOR:'||p_tx||':'||r.id_regla;
+    IF v_num=0 THEN RAISE; END IF;
+   END;
+  END IF;
+ END LOOP;
+EXCEPTION WHEN NO_DATA_FOUND THEN RAISE_APPLICATION_ERROR(-20232,'Venta o contexto no encontrados.');
+END;
+/
+INSERT INTO unidad_medida(nombre,simbolo)
+SELECT 'Minuto','min' FROM dual WHERE NOT EXISTS(SELECT 1 FROM unidad_medida WHERE simbolo='min');
+COMMIT;
+-- La creacion automatica identifica al operador de la venta; la revision conserva su propio autor.
+CREATE OR REPLACE TRIGGER trg_alerta_historial
+AFTER INSERT OR UPDATE OF estado,id_usuario_revisor,fecha_revision,observacion_revision ON alerta
+FOR EACH ROW
+DECLARE v_actor NUMBER; v_nota VARCHAR2(400);
+BEGIN
+ IF INSERTING THEN
+  v_actor:=NULL;
+  v_nota:='Alta de alerta. Usuario tecnico registrado; evidencia de carga inicial.';
+  IF :NEW.origen_evidencia='CALCULADA' THEN
+   SELECT id_usuario INTO v_actor FROM transaccion WHERE id_transaccion=:NEW.id_transaccion;
+   v_nota:='Motor PL/SQL: deteccion automatica al registrar la venta del operador. Requiere revision.';
+  END IF;
+  INSERT INTO historial_alerta(id_alerta,id_usuario,fecha_hora,estado_nuevo,tipo_evento,observacion)
+   VALUES(:NEW.id_alerta,v_actor,:NEW.fecha,:NEW.estado,'CREACION',v_nota);
+ ELSIF :NEW.estado<>:OLD.estado OR NVL(:NEW.id_usuario_revisor,-1)<>NVL(:OLD.id_usuario_revisor,-1)
+  OR NVL(:NEW.observacion_revision,CHR(1))<>NVL(:OLD.observacion_revision,CHR(1))
+  OR NVL(:NEW.fecha_revision,TIMESTAMP '1900-01-01 00:00:00')<>NVL(:OLD.fecha_revision,TIMESTAMP '1900-01-01 00:00:00') THEN
+  INSERT INTO historial_alerta(id_alerta,id_usuario,fecha_hora,estado_anterior,estado_nuevo,tipo_evento,observacion)
+   VALUES(:NEW.id_alerta,:NEW.id_usuario_revisor,NVL(:NEW.fecha_revision,LOCALTIMESTAMP),:OLD.estado,:NEW.estado,
+    'REVISION',NVL(:NEW.observacion_revision,'Cambio de metadatos de revision.'));
+ END IF;
+END;
+/
+DECLARE n NUMBER;
+BEGIN
+ SELECT COUNT(*) INTO n FROM user_objects WHERE object_name IN ('VALIDAR_PARAMETROS_ALERTA','TRG_VALIDAR_MOTOR_REGLA',
+  'FN_VOLUMEN_VEHICULO','EVALUAR_ALERTAS_VENTA','TRG_ALERTA_HISTORIAL') AND status='INVALID';
+ IF n>0 THEN RAISE_APPLICATION_ERROR(-20233,'Objetos invalidos; consulta USER_ERRORS.'); END IF;
+END;
+/
+GRANT EXECUTE ON evaluar_alertas_venta TO FUEL_WEB;
+GRANT EXECUTE ON validar_parametros_alerta TO FUEL_WEB;
+GRANT SELECT ON alerta_operacion TO FUEL_WEB;
+PROMPT Motor PL/SQL instalado: evaluar_alertas_venta. Sin COMMIT interno.

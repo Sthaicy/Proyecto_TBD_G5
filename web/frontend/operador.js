@@ -163,7 +163,7 @@ async function registrarDespacho() {
     const estado = el('resultado-despacho');
     estado.dataset.aviso = 'false';
     el('fecha-despacho').value = fechaVisible(resultado.fecha);
-    estado.textContent = `Despacho ${resultado.id} guardado. Total: ${formatoBs.format(resultado.monto_bs)} Bs.`;
+    estado.textContent = `Despacho ${resultado.id} guardado. Total: ${formatoBs.format(resultado.monto_bs)} Bs. Alertas generadas: ${resultado.alertas_generadas ?? 0}.`;
     el('registro').elements.cantidad.value = '';
     actualizarMonto();
   } catch (error) {

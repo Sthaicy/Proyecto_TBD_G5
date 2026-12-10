@@ -24,6 +24,13 @@ def main():
                 db.rows(conn, 'SELECT id_usuario FROM usuario_sistema WHERE 1=0')
                 db.rows(conn, 'SELECT id_transaccion FROM transaccion WHERE 1=0')
                 db.rows(conn, 'SELECT id_alerta FROM alerta WHERE 1=0')
+                db.rows(conn, 'SELECT id_alerta FROM alerta_operacion WHERE 1=0')
+                motor = db.rows(conn, """SELECT status FROM all_objects
+                    WHERE owner=:owner AND object_name='EVALUAR_ALERTAS_VENTA'
+                    AND object_type='PROCEDURE'""", owner=os.getenv('DB_SCHEMA', 'FUEL_APP').upper())
+                if not motor or motor[0]['status'] != 'VALID':
+                    print('Conexión accesible, pero falta un motor válido. Instala sql/11_motor_alertas.sql como FUEL_APP.', file=sys.stderr)
+                    raise SystemExit(1)
                 print(f"Conexión correcta. Servidor Oracle: {row['servidor']}; PDB: {row['pdb']}; esquema accesible.")
         except Exception as exc:
             from .backend.diagnostics import describe_error

@@ -197,6 +197,9 @@ def registrar_rutas(api, admin):
         with db.connection() as conn:
             if not db.rows(conn, 'SELECT id_tipo_regla FROM tipo_regla WHERE id_tipo_regla=:id FOR UPDATE', id=data.tipo):
                 raise HTTPException(422, 'Tipo de regla no encontrado.')
+            with conn.cursor() as cur:
+                cur.callproc('validar_parametros_alerta', [data.tipo, data.periodo, data.umbral,
+                    data.tipo_limite.strip().upper(), data.accion.strip().upper()])
             alcance = dict(uso=None, departamento=None, zona=None)
             original = None
             if id_regla is not None:
@@ -241,7 +244,7 @@ def registrar_rutas(api, admin):
                 if conflictos:
                     raise HTTPException(409, f'La vigencia y el alcance se cruzan con la regla {conflictos[0]["id_regla"]}.')
             valores = dict(**params, periodo=data.periodo, umbral=data.umbral, limite=data.tipo_limite.strip().upper(),
-                           accion=data.accion.strip(), descripcion=descripcion, estado=data.estado)
+                           accion=data.accion.strip().upper(), descripcion=descripcion, estado=data.estado)
             if id_regla is None or data.versionar:
                 if data.versionar:
                     auditar(conn, account, 'REGLA', 'UPDATE', id_regla, f'Fin de vigencia: {data.desde}')

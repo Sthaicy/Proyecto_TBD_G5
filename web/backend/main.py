@@ -435,10 +435,10 @@ def registrar(data: Carga, account=Depends(user)):
                     VALUES(:tx,:comb,:tarifa,:precio,:regla,:cantidad,:unitario,:monto)''',
                     tx=tx, comb=ctx['combustible'], tarifa=tramo['tarifa'], precio=tramo['precio'],
                     regla=resultado['regla'], cantidad=tramo['cantidad'], unitario=tramo['precio_bs'], monto=tramo['monto_bs'])
-            if evaluar(cur, tx):
-                raise HTTPException(409, 'Alerta: el despacho infringe una regla vigente. La operación fue bloqueada.')
+            alertas_generadas = evaluar(cur, tx)
         conn.commit()  # Deferred subtype FKs are checked here. Never commit a partial load.
-    return {'id': tx, 'monto_bs': resultado['total_bs'], 'fecha': fecha_registrada}
+    return {'id': tx, 'monto_bs': resultado['total_bs'], 'fecha': fecha_registrada,
+            'alertas_generadas': alertas_generadas}
 
 
 @app.get('/api/alertas')
@@ -479,6 +479,29 @@ def historial(id: int, account=Depends(user)):
             h.estado_nuevo estado,h.observacion nota FROM historial_alerta h
             LEFT JOIN usuario_sistema u ON u.id_usuario=h.id_usuario WHERE h.id_alerta=:id
             ORDER BY h.fecha_hora,h.id_historial''', id=id)
+
+
+@app.get('/api/alertas/{id}/operaciones')
+def evidencia_operaciones(id: int, offset: int = Query(0, ge=0), account=Depends(user)):
+    allowed(account, 'supervisor', 'analista', 'administrador')
+    with db.connection() as conn:
+        return db.rows(conn, """SELECT t.id_transaccion id,t.fecha_hora fecha,v.placa,
+            e.nombre estacion,c.nombre combustible,u.simbolo unidad,SUM(d.cantidad) cantidad,
+            t.estado_despacho despacho,a.valor_observado,a.valor_umbral_aplicado,
+            a.inicio_ventana,a.fin_ventana,r.version_num version_regla
+            FROM alerta a JOIN regla r ON r.id_regla=a.id_regla
+            JOIN transaccion t ON t.id_transaccion=a.id_transaccion OR EXISTS (
+                SELECT 1 FROM alerta_operacion ao WHERE ao.id_alerta=a.id_alerta AND ao.id_transaccion=t.id_transaccion)
+            JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
+            JOIN vehiculo v ON v.id_vehiculo=cv.id_vehiculo JOIN surtidor s ON s.id_surtidor=t.id_surtidor
+            JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
+            JOIN detalle_transaccion d ON d.id_transaccion=t.id_transaccion
+            JOIN combustible c ON c.id_combustible=d.id_combustible
+            JOIN unidad_medida u ON u.id_unidad=c.id_unidad
+            WHERE a.id_alerta=:id
+            GROUP BY t.id_transaccion,t.fecha_hora,v.placa,e.nombre,c.nombre,u.simbolo,t.estado_despacho,
+                a.valor_observado,a.valor_umbral_aplicado,a.inicio_ventana,a.fin_ventana,r.version_num
+            ORDER BY t.fecha_hora,t.id_transaccion OFFSET :offset ROWS FETCH NEXT 100 ROWS ONLY""", id=id, offset=offset)
 
 
 @app.post('/api/alertas/{id}/revision')

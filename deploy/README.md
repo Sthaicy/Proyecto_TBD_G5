@@ -92,8 +92,9 @@ que ya configuraste. El primer /api/me 401 antes del login es normal.
 - Registra una carga de prueba y comprueba persistencia al recargar.
 - Si probarás activar/desactivar cuentas, verifica que 07_estado_usuario_web.sql
   ya esté instalado y VALID. Reactiva la cuenta al terminar.
-- Comprueba alertas/dashboard. Registrar una carga no demuestra un motor de
-  detección automática si aún no está implementado.
+- Instala `sql/11_motor_alertas.sql` y prueba las alertas calculadas con el
+  [flujo administrador → operador → auditor](../documentacion/flujo_alertas.md).
+  Alertas y dashboard consultan los cambios cada cinco segundos.
 - Revisa CPU/RAM/espacio durante la prueba: docker stats --no-stream, free -h, df -h.
 - Ajusta el apagado automático para que no interrumpa la presentación.
 

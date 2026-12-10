@@ -1,0 +1,200 @@
+"""Pruebas opt-in SOLO en cuentas Oracle locales temporales TBD_MT_/TBD_MW_.
+MOTOR_TEST_CONFIG apunta al JSON privado generado para el entorno aislado.
+Nunca ejecutar contra el esquema del proyecto compartido.
+"""
+import json
+import os
+from pathlib import Path
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import oracledb
+import pytest
+from fastapi.testclient import TestClient
+from web.backend import main, db
+from web.backend.security import hash_password
+
+CONFIG = os.getenv('MOTOR_TEST_CONFIG')
+pytestmark = pytest.mark.skipif(not CONFIG, reason='Requiere Oracle local temporal aislado')
+HEADERS = {'X-Requested-With': 'fuel-app'}
+
+
+@pytest.fixture(scope='module')
+def oracle():
+    cfg = json.loads(Path(CONFIG).read_text())
+    assert cfg['owner'].startswith('TBD_MT_') and cfg['runtime'].startswith('TBD_MW_')
+    cfg['dsn'] = '127.0.0.1:1522/FREEPDB1'
+    keys = ['DB_USER','DB_PASSWORD','DB_SCHEMA','DB_DSN']
+    old = {k: os.environ.get(k) for k in keys}
+    os.environ.update(DB_USER=cfg['runtime'], DB_PASSWORD=cfg['password'], DB_SCHEMA=cfg['owner'], DB_DSN=cfg['dsn'])
+    db.connect_pool()
+    with oracledb.connect(user=cfg['owner'], password=cfg['password'], dsn=cfg['dsn']) as conn:
+        with conn.cursor() as cur:
+            cur.execute("ALTER SESSION SET TIME_ZONE='-04:00'")
+            cur.execute("UPDATE usuario_sistema SET password_hash=:h WHERE username LIKE '%.motor%'", h=hash_password('Prueba-Motor-2026'))
+        conn.commit()
+        cfg['conn'] = conn
+        cfg.pop('password')  # Keep secrets out of pytest fixture representations.
+        yield cfg
+    db.pool.close(force=True)
+    db.pool = None
+    main.sessions.clear()
+    main.app.dependency_overrides.clear()
+    for k,v in old.items():
+        if v is None: os.environ.pop(k, None)
+        else: os.environ[k] = v
+
+
+def login(username):
+    client = TestClient(main.app)
+    r = client.post('/api/login', headers=HEADERS, json={'usuario':username,'clave':'Prueba-Motor-2026'})
+    assert r.status_code==200, r.text
+    return client
+
+
+def scalar(conn, sql, **params):
+    with conn.cursor() as cur:
+        cur.execute(sql, params)
+        return cur.fetchone()[0]
+
+
+def test_flujo_administrador_tres_estaciones_y_auditor(oracle):
+    conn=oracle['conn']; admin=login('admin.motor')
+    tipo=scalar(conn,"SELECT id_tipo_regla FROM tipo_regla WHERE codigo='LIMITE_VOLUMEN'")
+    periodo=scalar(conn,"SELECT id_tipo_periodo FROM tipo_periodo WHERE nombre='DEMO_24_HORAS'")
+    categoria=scalar(conn,"SELECT id_tipo_vehiculo FROM tipo_vehiculo WHERE nombre='DEMO_MOTOR'")
+    combustible=scalar(conn,"SELECT id_combustible FROM combustible WHERE nombre='GASOLINA'")
+    now=datetime.now(ZoneInfo('America/La_Paz')).replace(tzinfo=None)
+    body=dict(tipo=tipo,periodo=periodo,categoria=categoria,combustible=combustible,umbral=100,
+        tipo_limite='INDIVIDUAL',accion='GENERAR_ALERTA',estado='ACTIVA',desde=(now-timedelta(minutes=5)).isoformat(),
+        descripcion='Prueba integrada 100 L en 24 h')
+    r=admin.post('/api/admin/reglas',headers=HEADERS,json=body)
+    assert r.status_code==201,r.text
+    txs=[]
+    veh=scalar(conn,"SELECT id_vehiculo FROM vehiculo WHERE placa='DEMO-M01'")
+    for i,quantity in [(1,40),(2,40),(3,30)]:
+        client=login(f'operador.motor.0{i}')
+        surtidor=scalar(conn,"SELECT s.id_surtidor FROM surtidor s JOIN estacion_servicio e ON e.id_estacion=s.id_estacion WHERE e.codigo_anh=:code",code=f'DEMO-MOTOR-0{i}')
+        data={'vehiculo':veh,'surtidor':surtidor,'cantidad':str(quantity)}
+        quote=client.post('/api/cargas/cotizacion',headers=HEADERS,json=data)
+        assert quote.status_code==200,quote.text
+        r=client.post('/api/cargas',headers=HEADERS,json={**data,'cotizacion':quote.json()['cotizacion']})
+        assert r.status_code==201,r.text
+        assert r.json()['alertas_generadas']==(1 if i==3 else 0)
+        txs.append(r.json()['id'])
+    auditor=login('auditor.motor')
+    alerts=auditor.get('/api/alertas').json()
+    alert=next(a for a in alerts if a['operacion']==txs[-1])
+    operations=auditor.get(f"/api/alertas/{alert['id']}/operaciones")
+    assert operations.status_code==200,operations.text
+    assert {r['id'] for r in operations.json()}==set(txs)
+    assert operations.json()[0]['valor_observado']==110
+    assert operations.json()[0]['valor_umbral_aplicado']==100
+    with conn.cursor() as cur:
+        count=cur.var(oracledb.NUMBER)
+        cur.callproc('evaluar_alertas_venta',[txs[-1],count])
+        assert count.getvalue()==0
+    conn.rollback()
+    r=auditor.post(f"/api/alertas/{alert['id']}/revision",headers=HEADERS,
+        json={'estado':'EN_REVISION','observacion':'Se verifican las tres estaciones.'})
+    assert r.status_code==200,r.text
+    history=auditor.get(f"/api/alertas/{alert['id']}/historial").json()
+    assert history[0]['actor']=='operador.motor.03'
+    assert history[-1]['estado']=='EN_REVISION'
+    assert login('operador.motor.01').get('/api/alertas').status_code==403
+    oracle['txs']=txs;oracle['veh']=veh;oracle['periodo']=periodo;oracle['categoria']=categoria
+    oracle['alert']=alert['id']
+    oracle['rule_body']=body
+    oracle['rule']=scalar(conn,'SELECT id_regla FROM alerta WHERE id_alerta=:id',id=alert['id'])
+
+
+def test_calculos_sql_y_vigencias(oracle):
+    conn=oracle['conn'];tx=oracle['txs'][-1]
+    cases=[('CAPACIDAD_ACUMULADA',150,110,90),('LIMITE_FRECUENCIA',2,3,2),
+           ('MULTIPLES_ESTACIONES',2,3,2),('CONSUMO_ESPERADO',50,110,60),('MAX_VEHICULOS',1,2,1)]
+    with conn.cursor() as cur:
+        for codigo,threshold,observado,umbral in cases:
+            out=cur.var(oracledb.NUMBER)
+            cur.execute('''INSERT INTO regla(id_tipo_regla,id_tipo_periodo,id_tipo_vehiculo,valor_limite,tipo_limite,
+                accion,vigente_desde,estado) VALUES((SELECT id_tipo_regla FROM tipo_regla WHERE codigo=:code),
+                :periodo,:categoria,:threshold,'INDIVIDUAL','GENERAR_ALERTA',CURRENT_DATE-1,'ACTIVA') RETURNING id_regla INTO :new''',
+                code=codigo,periodo=oracle['periodo'],categoria=oracle['categoria'],threshold=threshold,new=out)
+            rule=out.getvalue()[0]
+            count=cur.var(oracledb.NUMBER)
+            cur.callproc('evaluar_alertas_venta',[tx,count])
+            cur.execute('SELECT valor_observado,valor_umbral_aplicado FROM alerta WHERE id_regla=:id AND id_transaccion=:tx',id=rule,tx=tx)
+            assert cur.fetchone()==(observado,umbral),codigo
+        # A rule starting after the sale cannot evaluate it.
+        cur.execute('''INSERT INTO regla(id_tipo_regla,id_tipo_periodo,id_tipo_vehiculo,valor_limite,tipo_limite,
+            accion,vigente_desde) VALUES((SELECT id_tipo_regla FROM tipo_regla WHERE codigo='LIMITE_VOLUMEN'),
+            :periodo,:categoria,1,'INDIVIDUAL','GENERAR_ALERTA',CURRENT_DATE+1) RETURNING id_regla INTO :new''',
+            periodo=oracle['periodo'],categoria=oracle['categoria'],new=out)
+        future=out.getvalue()[0]
+        cur.callproc('evaluar_alertas_venta',[tx,count])
+        assert scalar(conn,'SELECT COUNT(*) FROM alerta WHERE id_regla=:id',id=future)==0
+    conn.rollback()
+    assert scalar(conn,'SELECT COUNT(*) FROM alerta WHERE id_transaccion=:id',id=tx)==1
+
+
+def test_concentracion_geografia_y_datos_futuros(oracle):
+    conn=oracle['conn']; tx=oracle['txs'][-1]
+    with conn.cursor() as cur:
+        out=cur.var(oracledb.NUMBER); count=cur.var(oracledb.NUMBER)
+        def rule(code, threshold):
+            cur.execute('''INSERT INTO regla(id_tipo_regla,id_tipo_periodo,id_tipo_vehiculo,valor_limite,
+                tipo_limite,accion,vigente_desde) VALUES(
+                (SELECT id_tipo_regla FROM tipo_regla WHERE codigo=:code),:periodo,:categoria,:threshold,
+                'INDIVIDUAL','GENERAR_ALERTA',CURRENT_DATE-1) RETURNING id_regla INTO :new''',
+                code=code,periodo=oracle['periodo'],categoria=oracle['categoria'],threshold=threshold,new=out)
+            return out.getvalue()[0]
+
+        # A fresh sale for the second vehicle; historical vehicle snapshots stay immutable.
+        client=login('operador.motor.01')
+        veh=scalar(conn,"SELECT id_vehiculo FROM vehiculo WHERE placa='DEMO-M02'")
+        pump=scalar(conn,"SELECT s.id_surtidor FROM surtidor s JOIN estacion_servicio e ON e.id_estacion=s.id_estacion WHERE e.codigo_anh='DEMO-MOTOR-01'")
+        data={'vehiculo':veh,'surtidor':pump,'cantidad':'10'}
+        quote=client.post('/api/cargas/cotizacion',headers=HEADERS,json=data)
+        assert quote.status_code==200,quote.text
+        sale=client.post('/api/cargas',headers=HEADERS,json={**data,'cotizacion':quote.json()['cotizacion']})
+        assert sale.status_code==201,sale.text
+        rid=rule('CONCENTRACION_PROPIETARIO',100)
+        cur.callproc('evaluar_alertas_venta',[sale.json()['id'],count])
+        assert scalar(conn,'SELECT valor_observado FROM alerta WHERE id_regla=:id',id=rid)==120
+        assert scalar(conn,'SELECT COUNT(*) FROM alerta_operacion ao JOIN alerta a ON a.id_alerta=ao.id_alerta WHERE a.id_regla=:id',id=rid)==4
+        conn.rollback()
+
+        # The immediately preceding sale is in another municipality; travel takes >=45 minutes.
+        cur.execute("UPDATE estacion_servicio SET id_municipio=2 WHERE codigo_anh='DEMO-MOTOR-02'")
+        cur.execute('''MERGE INTO tiempo_viaje t USING(SELECT 2 origen,1 destino FROM dual) s
+            ON(t.id_origen=s.origen AND t.id_destino=s.destino)
+            WHEN MATCHED THEN UPDATE SET tiempo_min_minutos=45,fecha_actualizacion=CURRENT_DATE-1
+            WHEN NOT MATCHED THEN INSERT(id_origen,id_destino,distancia_km,tiempo_min_minutos,fecha_actualizacion)
+                VALUES(2,1,15,45,CURRENT_DATE-1)''')
+        rid=rule('GEOLOCALIZACION',1)
+        cur.callproc('evaluar_alertas_venta',[tx,count])
+        observed=scalar(conn,'SELECT valor_observado FROM alerta WHERE id_regla=:id',id=rid)
+        assert 0<=observed<45
+        assert scalar(conn,'SELECT COUNT(*) FROM alerta_operacion ao JOIN alerta a ON a.id_alerta=ao.id_alerta WHERE a.id_regla=:id',id=rid)==2
+        conn.rollback()
+
+        # Future operations must not leak into an earlier window.
+        cur.execute('UPDATE transaccion SET fecha_hora=LOCALTIMESTAMP+INTERVAL \'1\' DAY WHERE id_transaccion=:id',id=oracle['txs'][0])
+        rid=rule('LIMITE_VOLUMEN',80)
+        cur.callproc('evaluar_alertas_venta',[tx,count])
+        assert scalar(conn,'SELECT COUNT(*) FROM alerta WHERE id_regla=:id',id=rid)==0
+        conn.rollback()
+
+
+def test_regla_invalida_y_version_historica(oracle):
+    admin=login('admin.motor'); body=oracle['rule_body']; rid=oracle['rule']
+    invalid=admin.post('/api/admin/reglas',headers=HEADERS,json={**body,'accion':'BLOQUEAR'})
+    assert invalid.status_code==409,invalid.text
+    edit=admin.put(f'/api/admin/reglas/{rid}',headers=HEADERS,json={**body,'umbral':120})
+    assert edit.status_code==409,edit.text
+    tomorrow=(datetime.now(ZoneInfo('America/La_Paz'))+timedelta(days=1)).replace(tzinfo=None).isoformat()
+    version=admin.put(f'/api/admin/reglas/{rid}',headers=HEADERS,
+        json={**body,'umbral':120,'desde':tomorrow,'versionar':True})
+    assert version.status_code==200,version.text
+    conn=oracle['conn']
+    assert scalar(conn,'SELECT valor_umbral_aplicado FROM alerta WHERE id_alerta=:id',id=oracle['alert'])==100
+    assert scalar(conn,'SELECT valor_limite FROM regla WHERE id_regla_anterior=:id AND version_num=2',id=rid)==120

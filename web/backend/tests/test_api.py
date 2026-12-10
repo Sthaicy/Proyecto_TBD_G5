@@ -51,7 +51,7 @@ def test_frontend_revalidates_html_and_updated_scripts(client):
     page = client.get('/')
     assert page.status_code == 200
     assert page.headers['Cache-Control'] == 'no-cache'
-    for asset in ('admin.js?v=4', 'operador.js?v=6', 'app.js?v=5'):
+    for asset in ('admin.js?v=5', 'operador.js?v=7', 'app.js?v=6'):
         assert f'src="{asset}"' in page.text
         script = client.get('/' + asset)
         assert script.status_code == 200
@@ -374,14 +374,14 @@ def test_dispatch_over_capacity_is_rejected_before_insert(client):
     assert not any(sql.startswith('INSERT') for sql in conn.sql)
 
 
-def test_dispatch_alert_blocks_and_rolls_back(client):
+def test_dispatch_alert_is_committed_with_sale(client):
     role('operador'); conn = Connection()
-    with use_connection(conn), patch.object(main, 'cotizar', return_value=cobro_prueba()):
+    with use_connection(conn), patch.object(main, 'cotizar', return_value=cobro_prueba()), patch.object(main, 'evaluar', return_value=1):
         response = client.post('/api/cargas', headers=HEADERS,
             json={'vehiculo': 1, 'surtidor': 1, 'cantidad': '12.50', 'cotizacion': 'a' * 64})
-    assert response.status_code == 409
-    assert 'INSERT INTO alerta' in conn.sql[-1]
-    assert conn.commits == 0 and conn.rollbacks == 1
+    assert response.status_code == 201
+    assert response.json()['alertas_generadas'] == 1
+    assert conn.commits == 1
 
 
 def test_dispatch_rejects_client_timestamp(client):

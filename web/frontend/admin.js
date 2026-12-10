@@ -319,8 +319,12 @@ async function editarAdmin(id, fila, versionar = false) {
     campo('categoria', 'select', fila?.id_tipo_vehiculo, { lista: opciones.categoria, requerido: false });
     campo('periodo', 'select', fila?.id_tipo_periodo, { lista: opciones.periodo, requerido: false });
     campo('umbral', 'number', fila?.umbral, { step: '.01' });
-    campo('tipo_limite', 'text', fila?.tipo_limite ?? 'INDIVIDUAL', { max: 10 });
-    campo('accion', 'text', fila?.accion, { max: 25 });
+    campo('tipo_limite', 'select', fila?.tipo_limite ?? 'INDIVIDUAL', { lista: ['INDIVIDUAL'] });
+    campo('accion', 'select', fila?.accion ?? 'GENERAR_ALERTA', { lista: ['GENERAR_ALERTA', 'COBRAR_EXCEDENTE'] });
+    const ayuda = document.createElement('p');
+    ayuda.className = 'muted';
+    ayuda.textContent = 'Alertas: GENERAR_ALERTA conserva la venta y notifica. Volumen: litros; frecuencia/estaciones/vehículos: conteo; capacidad: porcentaje (200 = doble); consumo esperado: porcentaje adicional (50 = +50%); geolocalización: factor del tiempo mínimo (1 = 100%). Selecciona período para reglas temporales. CUPO_SUBVENCIONADO usa COBRAR_EXCEDENTE.';
+    grid.append(ayuda);
     campo('estado', 'select', fila?.estado ?? 'ACTIVA', { lista: ['ACTIVA', 'INACTIVA'] });
   } else {
     campo('combustible', 'select', fila?.id_combustible, { lista: opciones.combustible });

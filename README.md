@@ -2,6 +2,13 @@
 
 Sistema de control y monitoreo de combustible para Taller de Base de Datos.
 
+El flujo de ventas y alertas automáticas mediante PL/SQL está implementado.
+Para actualizar la base existente de Azure, cargar los datos adicionales y
+demostrar administrador → operador → auditor, sigue
+[Instalar y demostrar el motor de alertas](documentacion/flujo_alertas.md).
+La migración `sql/11_motor_alertas.sql` añade una tabla al modelo inicial
+(42 en total). La interfaz consulta nuevas alertas cada cinco segundos.
+
 - Arrosquipa Arnez Alba Jhessica
 - Bustamante Escobar Jhosselin Sthaicy
 - Cortez Ramirez Rogelio Jose
@@ -23,6 +30,8 @@ abastecimiento, cuatro eventos de historial de alertas, cinco tanques y un caso
 de recepcion, merma y medicion. `version_esquema` se completa al crear el esquema.
 Las alertas de los scripts de ejemplo son simuladas: esos scripts no ejecutan un motor automatico ni
 constituyen la carga masiva de 50.000 operaciones del proyecto final.
+Las ventas nuevas de la interfaz sí ejecutan el motor después de instalar la
+migración 11; las alertas originales conservan su origen SIMULADA.
 
 Estos pasos permiten que cada integrante instale la misma estructura y los mismos
 ejemplos en una **base nueva**. `01_schema.sql` crea las 41 tablas, indices, triggers
