@@ -1,187 +1,193 @@
-# Flujo de venta y detección mediante PL/SQL
+# Reemplazo de datos en Azure y demostración
 
-El backend guarda la operación y sus tramos de cobro, llama a
-`FUEL_APP.evaluar_alertas_venta` y confirma una sola transacción. Oracle calcula
-los patrones y guarda las alertas y sus operaciones de respaldo. Si falla el
-motor, se revierte también la venta. Una alerta señala un caso para investigar;
-no demuestra fraude ni anula automáticamente una venta despachada.
+Esta versión sustituye las cargas anteriores por una carga única de seis meses.
+**Los comandos de reemplazo eliminan las operaciones, alertas, vehículos,
+estaciones y demás datos anteriores.** Conservan las cuatro cuentas actuales,
+sus personas, roles, estados activos y contraseñas. No borran usuarios Oracle,
+estructura, procedimientos ni volumen. La fecha de alta de las cuentas se ajusta
+como máximo al 25 de mayo para que puedan figurar en el historial simulado.
 
-## 1. Instalar en la base existente de Azure
+## 1. Llevar el repositorio actualizado a la VM
 
-Estos cambios están en el repositorio local. Todavía hay que llevarlos a la VM y
-ejecutar la migración allí para que funcionen contra la base compartida.
-
-Desde la raíz del proyecto **en tu computadora**, con la IP pública actual:
+Desde la raíz del repositorio, EN TU COMPUTADORA:
 
 ```bash
-tar -czf /tmp/tbd-motor-sql.tar.gz sql/07_estado_usuario_web.sql sql/08_administracion_web.sql sql/09_operador_despacho.sql sql/10_cupo_subvencionado.sql sql/11_motor_alertas.sql Datos_Oficiales/12_demo_motor_alertas.sql
-scp -i ~/Descargas/key-tbd-g5.pem /tmp/tbd-motor-sql.tar.gz sthaicy@IP_PUBLICA_AZURE:~/
+tar --exclude='.env' --exclude='__pycache__' --exclude='*.pyc' --exclude='*.log' -czf /tmp/tbd-unificado.tar.gz sql Datos_Oficiales web scripts documentacion deploy docker-compose.yml compose.web.yml compose.azure.yml .dockerignore README.md
+scp -i ~/Descargas/key-tbd-g5.pem /tmp/tbd-unificado.tar.gz sthaicy@IP_PUBLICA_AZURE:~/
 ssh -i ~/Descargas/key-tbd-g5.pem sthaicy@IP_PUBLICA_AZURE
 ```
 
-En la terminal **de la VM**, entra en la carpeta del proyecto que contiene
-`docker-compose.yml` (ajusta la ruta si tu clon está en otra carpeta):
+No se empaquetan credenciales ni respaldos. También puedes actualizar mediante
+Git cuando estos cambios estén publicados, conservando los cambios locales de la VM.
+
+En LA VM, ajusta la ruta a la carpeta real del proyecto:
 
 ```bash
 cd ~/Proyecto_TBD_G5
-tar -xzf ~/tbd-motor-sql.tar.gz
-sudo docker compose start oracle
+tar -xzf ~/tbd-unificado.tar.gz
+bash scripts/retirar_archivos_antiguos.sh
+```
+
+## 2. Detener escrituras y obtener respaldo
+
+Cierra también los backends locales de tus compañeras y sus sesiones de prueba.
+Si la web está desplegada en la VM:
+
+```bash
+sudo docker compose -f docker-compose.yml -f compose.azure.yml stop backend proxy
+```
+
+Si esos servicios no están instalados, omite ese comando. Detén Oracle y ejecuta
+el respaldo frío del volumen existente:
+
+```bash
+sudo docker compose stop oracle
+sudo bash scripts/respaldar_volumen_oracle.sh
+```
+
+El script exige que Oracle esté detenido, comprueba que el archivo se puede leer
+y genera su SHA-256 en `backups/`. Si falla, no continúes con el reemplazo.
+Conserva el respaldo y la imagen exacta de Oracle; verificar el archivo no
+sustituye una restauración de prueba en un volumen separado.
+
+## 3. Arrancar Oracle con ambas carpetas montadas
+
+El compose ahora monta `sql` y `Datos_Oficiales`. El comando siguiente actualiza
+los montajes del contenedor conservando el volumen de datos existente:
+
+```bash
+sudo docker compose up -d --no-deps oracle
 sudo docker compose ps
+sudo docker compose logs --tail 40 oracle
+```
+
+Espera a que esté `healthy`. No uses `down -v` ni borres el volumen.
+Antes de una carga grande, comprueba espacio libre con `df -h`.
+Para asegurar cuota suficiente, abre la consola administrativa:
+
+```bash
+sudo docker compose exec oracle sqlplus -L / as sysdba
+```
+
+Dentro de `SQL>`:
+
+```sql
+ALTER SESSION SET CONTAINER=FREEPDB1;
+ALTER USER FUEL_APP QUOTA 512M ON USERS;
+EXIT
+```
+
+Esto amplía la cuota del esquema; no reserva 512 MB inmediatamente ni cambia su contraseña.
+
+## 4. Ejecutar un único archivo como FUEL_APP
+
+En la terminal de LA VM:
+
+```bash
 sudo docker compose exec oracle sqlplus -L FUEL_APP@//localhost:1521/FREEPDB1
 ```
 
-Escribe la contraseña Oracle de FUEL_APP. Dentro de `SQL>`:
+Escribe la contraseña Oracle de FUEL_APP. Dentro de SQL*Plus:
 
 ```sql
 SHOW USER
 SHOW CON_NAME
-@/workspace/sql/07_estado_usuario_web.sql
-@/workspace/sql/08_administracion_web.sql
-@/workspace/sql/09_operador_despacho.sql
-@/workspace/sql/10_cupo_subvencionado.sql
-@/workspace/sql/11_motor_alertas.sql
-SELECT object_name, object_type FROM user_objects WHERE status='INVALID';
+@/workspace/sql/actualizar_base.sql
 ```
 
-Se espera `Motor PL/SQL instalado: evaluar_alertas_venta. Sin COMMIT interno.` y
-cero objetos inválidos. Los scripts 07 a 10 pueden repetirse para asegurar los
-permisos existentes. El 11 añade una tabla: el esquema pasa de 41 a **42 tablas**.
-No repitas `01_schema.sql`, `02_datos_ficticios.sql` ni la carga integral sobre
-la base poblada. Las comprobaciones antiguas 04/05 corresponden al modelo inicial
-y sus cantidades/reglas de prueba no verifican esta migración.
+El proceso:
 
-Si aparece un error, conserva el mensaje y detente antes de continuar. El DDL
-Oracle tiene confirmaciones implícitas; un error de instalación no deshace todo
-lo anterior. Repetir el 11 es válido después de corregir la causa.
+1. Instala la lógica PL/SQL y los permisos de FUEL_WEB.
+2. Comprueba que existen las cuatro cuentas ACTIVAS y los roles esperados.
+3. Elimina los datos anteriores conservando las cuentas y contraseñas.
+4. Carga catálogos, 20 estaciones y sus tanques/surtidores.
+5. Crea 1.000 titulares sin cuenta web y 1.500 vehículos.
+6. Genera 50.000 operaciones entre junio y noviembre de 2026, recepciones,
+   mediciones y ajustes. Evalúa las ventas despachadas con PL/SQL y guarda sus evidencias.
+7. Añade precios, referencias y beneficios vigentes desde diciembre, asigna al
+   operario su estación actual y genera revisiones históricas.
+8. Actualiza estadísticas para las consultas y comprueba cantidades, evidencias, objetos y restricciones.
 
-## 2. Cargar los datos adicionales de demostración
-
-El único archivo de datos nuevo es
-`Datos_Oficiales/12_demo_motor_alertas.sql`. Añade una categoría y uso DEMO_MOTOR,
-dos vehículos de 60 L del mismo titular, tres estaciones con stock, surtidores,
-una referencia ficticia de 40 L/24 h, un período de 24 h y cinco cuentas web.
-Conserva los precios vigentes; si falta uno internacional de gasolina crea uno
-ficticio de 8 Bs/L. No crea ventas ni alertas: se generan usando la interfaz.
-
-La carpeta Datos_Oficiales no se monta dentro del contenedor. Desde otra terminal
-SSH, estando en la raíz del proyecto de la VM, copia el archivo:
-
-```bash
-sudo docker compose cp Datos_Oficiales/12_demo_motor_alertas.sql oracle:/tmp/12_demo_motor_alertas.sql
-sudo docker compose exec oracle sqlplus -L FUEL_APP@//localhost:1521/FREEPDB1
-```
-
-Dentro de SQL*Plus:
+La generación puede tardar varios minutos. No cierres la sesión mientras trabaja.
+Se espera `Carga definitiva finalizada` y los resúmenes de meses y alertas.
+Para consultar el avance sin interrumpir la carga, abre otra consola como SYSDBA
+(el mismo acceso administrativo del paso 3) y ejecuta:
 
 ```sql
-@/tmp/12_demo_motor_alertas.sql
+SELECT username, module, action, status
+FROM v$session
+WHERE module='TBD_CARGA_H26';
+```
+
+`ACTION` muestra el avance cada 1.000 operaciones, por ejemplo `20000/50000`.
+Esto es monitoreo administrativo; no se conceden permisos SYSDBA al usuario web.
+Al terminar:
+
+```sql
 EXIT
 ```
 
-Es repetible: conserva cuentas, contraseñas y ventas anteriores. Requiere al
-menos un municipio ya cargado. No ejecuta una limpieza de datos.
+La limpieza desactiva temporalmente **solo** el trigger que impide borrar el
+historial y lo restaura también si ocurre un error durante esa limpieza. Los
+controles de integridad permanecen activos; las claves diferidas se validan
+antes de confirmar. La web debe permanecer detenida durante todo el proceso.
 
-## 3. Preparar las contraseñas y arrancar la aplicación local
+Hay confirmaciones por etapas y DDL con COMMIT implícito: **el reemplazo completo
+no es una única transacción reversible**. Si falla, guarda el error y no arranques
+la web ni ejecutes archivos sueltos al azar. Una vez corregido el problema,
+`actualizar_base.sql` vuelve a limpiar y reconstruir el lote; si necesitas los
+datos anteriores, utiliza el respaldo. Nunca repitas `01_schema.sql` sobre esta base.
 
-En tu computadora, mantén abierto el túnel SSH habitual:
+## 5. Comprobar y arrancar la web
 
-```bash
-ssh -i ~/Descargas/key-tbd-g5.pem -N -o ExitOnForwardFailure=yes -L 1523:127.0.0.1:1522 sthaicy@IP_PUBLICA_AZURE
-```
+Las cuentas siguen siendo `admin.prueba`, `analista.prueba`, `auditor.demo` y
+`operador.cbba`, con las mismas contraseñas. No hay usuarios nuevos del lote.
+El operario queda asignado a ANH-FICT-001, Los Alamos. En el historial recorre
+las estaciones en períodos sucesivos; cada cambio de asignación está registrado
+en auditoría. No se presupone que su estación actual fuera la de todas las
+ventas pasadas. Es una simulación, no evidencia de actividad real de esas cuentas.
 
-Esto presupone el puerto de Oracle 1522 de la VM. Usa el puerto real si lo
-cambiaste. En `web/.env` deben seguir DB_USER=FUEL_WEB, su contraseña Oracle,
-DB_SCHEMA=FUEL_APP y DB_DSN=127.0.0.1:1523/FREEPDB1.
-
-En otra terminal local, desde la raíz del proyecto:
+Para usar el backend local, mantén el túnel y las variables de `web/.env` indicados
+en el README. Desde tu computadora:
 
 ```bash
 source .venv/bin/activate
 python -m web.run check
-python -m web.run password admin.motor
-python -m web.run password auditor.motor
-python -m web.run password operador.motor.01
-python -m web.run password operador.motor.02
-python -m web.run password operador.motor.03
 python -m web.run
 ```
 
-Cada comando `password` solicita primero la clave Oracle de FUEL_APP y después
-la nueva contraseña web elegida por ti (12 a 128 caracteres), dos veces. No son
-usuarios Oracle nuevos ni usan la clave de FUEL_WEB para entrar a la interfaz.
-Las cuentas de demostración no pueden iniciar sesión hasta asignarles contraseña.
-Abre http://127.0.0.1:8000. Las cuentas previas conservan sus contraseñas y roles.
+Para la web desplegada en Azure, sigue `deploy/README.md`: reconstruye backend
+con el código actualizado antes de arrancarlo. Las sesiones anteriores pueden
+requerir iniciar sesión de nuevo. Usa navegadores o perfiles separados para
+administrador, operador y auditor; las pestañas de un mismo perfil comparten cuenta.
 
-Si publicaste la web en Azure, actualiza también el código y reconstruye el
-backend siguiendo `deploy/README.md`; instalar SQL no actualiza el contenedor web.
+## 6. Demostrar una alerta nueva
 
-## 4. Demostrar el flujo completo
+1. Administrador → Reglas → Crear regla: LIMITE_VOLUMEN, GASOLINA, categoría
+   AUTOMOVIL, período DIARIO_ACTUAL, umbral 100, INDIVIDUAL, GENERAR_ALERTA,
+   ACTIVA. Inicio: unos minutos antes de la prueba; fin vacío.
+2. Auditor → Alertas: sin filtros o estado PENDIENTE. Mantén visible la pestaña.
+3. Operador → busca uno de los automóviles de gasolina con capacidad de al menos 45 L
+   que muestra la verificación final. Usa el surtidor de gasolina de su estación.
+4. Cotiza y confirma tres ventas del MISMO vehículo de 40 L cada una. La tercera
+   completa 120 L en 24 h y genera la alerta. El acumulado histórico termina en
+   noviembre y no interviene en esa ventana de diciembre.
+5. El auditor ve la alerta en el siguiente refresco de cinco segundos, abre las
+   tres operaciones de respaldo y registra su revisión.
 
-1. Entra como **admin.motor**. En Reglas → Crear regla selecciona
-   LIMITE_VOLUMEN, combustible GASOLINA, categoría DEMO_MOTOR, período
-   DEMO_24_HORAS, umbral **100**, límite INDIVIDUAL, acción GENERAR_ALERTA y
-   estado ACTIVA. Usa una fecha inicial anterior a las ventas (por ejemplo,
-   unos minutos antes de la demostración); deja el fin vacío.
-2. Mantén **auditor.motor** en Alertas, en otro navegador/perfil. Las pestañas
-   del mismo perfil comparten la cuenta. El listado se actualiza cada **5 s**
-   mientras la pestaña está visible; conserva los filtros. Deja el estado sin
-   filtro o PENDIENTE. El dashboard también se actualiza cada 5 s.
-3. Como **operador.motor.01**, busca DEMO-M01 y registra **40 L** desde su
-   surtidor DEMO-GAS-01. Cotiza y confirma el despacho.
-4. Como **operador.motor.02**, registra otros **40 L** del mismo vehículo en
-   su estación. Como **operador.motor.03**, registra **30 L**. Usa sesiones
-   separadas o cierra sesión entre operadores.
-5. La tercera operación completa **110 L en 24 h**, mayor que el umbral 100.
-   El operador recibe confirmación de venta y número de alertas generadas.
-   El auditor ve la nueva alerta en el siguiente refresco: origen CALCULADA,
-   valor 110, umbral 100 y las tres operaciones/estaciones al abrir el detalle.
-6. El auditor pasa la alerta a EN_REVISION, agrega una observación y continúa
-   con los estados permitidos por la interfaz. El historial queda en Oracle.
-   El analista puede consultar; la revisión corresponde al auditor o administrador.
-7. Recarga o vuelve a entrar: ventas, reglas, alertas e historial persisten.
+Los datos históricos llenan las pantallas de seis meses. Algunas vistas arrancan
+con un período reciente: amplía sus filtros a junio–noviembre de 2026 para verlos.
+Las reglas históricas terminan el 1 de diciembre. Las reglas actuales de alerta
+se crean desde Administración para demostrar el flujo; el cupo de subvención
+sí queda instalado. Si repites la venta en la misma ventana, el total se acumula.
 
-Los filtros activos pueden ocultar una alerta nueva. Las cargas anteriores se
-acumulan durante 24 h: repetir los pasos sobre el mismo vehículo no reinicia el
-contador y puede generar alertas antes de la tercera venta. Usa DEMO-M02 para
-una segunda demostración; no borres el historial para simular una primera prueba.
-Reglas globales previas podrían generar alertas adicionales o cruzarse con una
-nueva regla del mismo tipo: revisa su alcance/vigencia en Administración.
+Con una sola cuenta operaria, el caso entre estaciones se demuestra cambiando su
+asignación desde Administración entre ventas, con nuevas sesiones/cotizaciones.
+No hace falta crear otras cuentas. Cada venta queda vinculada al surtidor y
+estación donde fue registrada.
 
-## Reglas implementadas
-
-| Tipo | Valor que configura el administrador | Condición |
-|---|---|---|
-| LIMITE_VOLUMEN | Litros por período | Suma del vehículo en todas las estaciones > límite. |
-| CAPACIDAD_ACUMULADA | Porcentaje, p. ej. 200 | Litros en la ventana > capacidad aplicada × 2. |
-| CAPACIDAD_TANQUE | Porcentaje por venta | Cantidad de una venta > porcentaje de la capacidad. La validación física previa sigue rechazando ventas mayores al tanque completo. |
-| LIMITE_FRECUENCIA | Número entero de cargas | Número de ventas > límite, sin duplicar tramos de tarifa. |
-| MULTIPLES_ESTACIONES | Número entero de estaciones | Estaciones distintas del vehículo en la ventana > límite. |
-| GEOLOCALIZACION | Factor, p. ej. 1 | Minutos desde la venta anterior < mínimo de viaje × factor. Requiere municipios diferentes y ruta vigente en tiempo_viaje. |
-| CONSUMO_ESPERADO | Porcentaje adicional, p. ej. 50 | Adquisiciones > referencia proporcional al período × 1.5. Requiere referencia vigente para categoría, uso, combustible y cilindrada. |
-| MAX_VEHICULOS | Número entero | Vehículos vigentes del titular en RUAT > límite. |
-| CONCENTRACION_PROPIETARIO | Litros por período | Compra del mismo titular en dos o más vehículos > límite. |
-| CUPO_SUBVENCIONADO | Litros por período | Conserva la cotización existente: COBRAR_EXCEDENTE a precio internacional. No es una regla de alerta. |
-
-Los períodos se configuran en días positivos del catálogo existente. Los límites
-se disparan al **superarse**, no al igualarse; geolocalización usa el criterio
-inverso de tiempo insuficiente. No se comparan litros con m³. Si falta una ruta o
-referencia válida, ese cálculo no genera alerta; no se inventa evidencia.
-Los datos de demo usan el mismo municipio en las tres estaciones: el caso de
-geolocalización requiere preparar una ruta y estaciones en municipios distintos.
-
-El motor evalúa nuevas ventas vehiculares registradas por `/api/cargas`.
-No es un trabajo retroactivo sobre la carga masiva ni evalúa compras de bidón.
-Guarda valor, umbral, versión asociada, ventana y referencia de cada detección;
-repetir su ejecución sobre la misma venta/regla no duplica la alerta. Para cambiar
-una regla ya usada, crea una nueva versión desde la interfaz.
-
-## Validación realizada
-
-Se probaron el backend y las consultas PL/SQL en Oracle Free 26ai local, con
-esquemas temporales aislados y FUEL_WEB equivalente con sus permisos reales.
-Las pruebas cubren el flujo HTTP completo, acumulación entre estaciones,
-frecuencia, capacidad acumulada, referencia esperada, varios vehículos,
-concentración del titular, viaje imposible, exclusión de datos futuros,
-idempotencia, revisión y versiones. No se conectaron estas pruebas a Azure.
-La instalación y prueba final sobre tu VM quedan pendientes hasta ejecutar los
-pasos anteriores.
+Las anomalías históricas de exceso de capacidad son intentos NO_DESPACHADOS;
+su alerta se calcula explícitamente en la carga y no descuenta stock. Los patrones
+de volumen, frecuencia, concentración y referencia esperada sí pasan por
+`evaluar_alertas_venta`. La interfaz continúa rechazando despachos físicamente
+mayores que el tanque. Una alerta indica un caso para revisar, no prueba fraude.

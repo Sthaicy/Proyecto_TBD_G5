@@ -16,7 +16,7 @@ fi
 tbd_imagen="$(docker container inspect --format '{{.Image}}' "$tbd_contenedor")"
 tbd_salida="$tbd_repo/backups"
 mkdir -p -- "$tbd_salida"
-tbd_archivo="oracle_pre_001_$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
+tbd_archivo="oracle_pre_reemplazo_$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
 if [[ -e "$tbd_salida/$tbd_archivo" ]]; then
   echo 'El archivo de destino ya existe. No se sobrescribio.' >&2
   exit 1

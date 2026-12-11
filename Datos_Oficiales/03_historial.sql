@@ -6,6 +6,8 @@ SET SERVEROUTPUT ON
 WHENEVER OSERROR EXIT FAILURE ROLLBACK
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 SET CONSTRAINTS ALL DEFERRED;
+BEGIN DBMS_APPLICATION_INFO.SET_MODULE('TBD_CARGA_H26','Preparando'); END;
+/
 
 DECLARE
   ini CONSTANT DATE := DATE '2026-06-01';
@@ -32,6 +34,13 @@ DECLARE
   btanques nums;
   bcomb nums;
   operadores nums;
+  bestaciones nums;
+  operador NUMBER;
+  admin_id NUMBER;
+  estacion_dia NUMBER;
+  ultimo_turno NUMBER:=-1;
+  generadas NUMBER;
+  alertas_motor NUMBER:=0;
 
   pos_tanque mapa;
   ult_carga mapa;
@@ -136,7 +145,7 @@ DECLARE
     momento TIMESTAMP;
   BEGIN
     momento := CAST(ini + d AS TIMESTAMP)
-               + INTERVAL '23:59:59' HOUR TO SECOND;
+               + NUMTODSINTERVAL(86399,'SECOND');
 
     FOR i IN 1 .. tanques.COUNT LOOP
       IF stock(i) > 20
@@ -169,11 +178,10 @@ BEGIN
   exigir(n = 0,
     'Ya hay transacciones. Usa una base de pruebas sin operaciones.');
 
-  SELECT COUNT(*) INTO n
-  FROM usuario_sistema u
-  JOIN rol r ON r.id_rol = u.id_rol
-  WHERE r.nombre = 'OPERADOR_ESTACION' AND u.estado = 'ACTIVO';
-  exigir(n = 991, 'Se requieren los 991 operadores activos.');
+  SELECT COUNT(*) INTO n FROM usuario_sistema;
+  exigir(n=4,'Se requieren solo las cuatro cuentas conservadas.');
+  SELECT id_usuario INTO operador FROM usuario_sistema WHERE username='operador.cbba' AND estado='ACTIVO';
+  SELECT id_usuario INTO admin_id FROM usuario_sistema WHERE username='admin.prueba' AND estado='ACTIVO';
 
   SELECT id_combustible INTO gas
   FROM combustible WHERE nombre = 'GASOLINA';
@@ -187,7 +195,7 @@ BEGIN
   SELECT MIN(u.id_usuario) INTO supervisor
   FROM usuario_sistema u
   JOIN rol r ON r.id_rol = u.id_rol
-  WHERE r.nombre = 'SUPERVISOR' AND u.estado = 'ACTIVO';
+  WHERE u.username='auditor.demo' AND r.nombre IN ('AUDITOR','SUPERVISOR') AND u.estado='ACTIVO';
   exigir(supervisor IS NOT NULL, 'Falta un supervisor activo.');
 
   SELECT COUNT(*) INTO n
@@ -224,24 +232,14 @@ BEGIN
     exigir(n = 0, 'Hay movimientos previos en un tanque del lote.');
   END LOOP;
 
-  SELECT s.id_surtidor, s.id_tanque, s.id_combustible, u.id_usuario
-  BULK COLLECT INTO bocas, btanques, bcomb, operadores
-  FROM surtidor s
-  JOIN tanque t ON t.id_tanque = s.id_tanque
-  JOIN estacion_servicio e ON e.id_estacion = s.id_estacion
-  JOIN usuario_sistema u ON u.id_estacion = s.id_estacion
-  JOIN rol r ON r.id_rol = u.id_rol
-  WHERE t.codigo IN ('SIM-T-GAS', 'SIM-T-DIE')
-    AND t.fecha_inicio = CAST(ini AS TIMESTAMP)
-    AND s.id_combustible IN (gas, diesel)
-    AND s.estado = 'ACTIVO'
-    AND e.estado = 'ACTIVA'
-    AND u.estado = 'ACTIVO'
-    AND u.fecha_creacion <= ini
-    AND r.nombre = 'OPERADOR_ESTACION'
-    AND REGEXP_LIKE(e.codigo_anh, '^ANH-FICT-(00[1-9]|01[0-9]|020)$')
-  ORDER BY s.id_surtidor, u.id_usuario;
-  exigir(bocas.COUNT > 0, 'No hay surtidores activos asociados a operadores.');
+  SELECT s.id_surtidor,s.id_tanque,s.id_combustible,operador,s.id_estacion
+  BULK COLLECT INTO bocas,btanques,bcomb,operadores,bestaciones
+  FROM surtidor s JOIN tanque t ON t.id_tanque=s.id_tanque
+  JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
+  WHERE t.codigo IN ('SIM-T-GAS','SIM-T-DIE') AND s.estado='ACTIVO'
+   AND REGEXP_LIKE(e.codigo_anh,'^ANH-FICT-(00[1-9]|01[0-9]|020)$')
+  ORDER BY e.codigo_anh,s.id_surtidor;
+  exigir(bocas.COUNT=80,'Se requieren 80 surtidores del lote.');
 
   SELECT v.id_vehiculo, rr.id_persona, vc.id_combustible,
          vc.capacidad_lt, rr.id_registro_ruat
@@ -275,9 +273,7 @@ BEGIN
   VALUES ('H26_BENEFICIO', 'Tarifa de prueba con beneficio simulado')
   RETURNING id_tipo_tarifa INTO tarifa_ben;
 
-  INSERT INTO tipo_regla (codigo, categoria, unidad_valor, descripcion)
-  VALUES ('H26_CAPACIDAD', 'OPERACION', 'PORCENTAJE', 'Exceso sobre la capacidad declarada')
-  RETURNING id_tipo_regla INTO tipo_reg;
+  SELECT id_tipo_regla INTO tipo_reg FROM tipo_regla WHERE codigo='CAPACIDAD_TANQUE';
 
   INSERT INTO regla (
     id_tipo_regla, valor_limite, tipo_limite, accion, descripcion,
@@ -285,7 +281,7 @@ BEGIN
   )
   VALUES (
     tipo_reg, 100, 'INDIVIDUAL', 'GENERAR_ALERTA', 'H26: exceso de capacidad',
-    ini, fin, supervisor
+    ini, fin, admin_id
   )
   RETURNING id_regla INTO regla_cap;
 
@@ -293,6 +289,16 @@ BEGIN
   VALUES (regla_cap, gas);
   INSERT INTO regla_combustible (id_regla, id_combustible)
   VALUES (regla_cap, diesel);
+
+  FOR r IN (SELECT 'LIMITE_VOLUMEN' codigo,100 limite FROM dual UNION ALL
+            SELECT 'LIMITE_FRECUENCIA',1 FROM dual UNION ALL
+            SELECT 'CONSUMO_ESPERADO',50 FROM dual UNION ALL
+            SELECT 'CONCENTRACION_PROPIETARIO',150 FROM dual) LOOP
+    INSERT INTO regla(id_tipo_regla,id_tipo_periodo,valor_limite,tipo_limite,accion,
+      descripcion,vigente_desde,vigente_hasta,id_usuario_crea)
+    VALUES((SELECT id_tipo_regla FROM tipo_regla WHERE codigo=r.codigo),periodo,r.limite,
+      'INDIVIDUAL','GENERAR_ALERTA','H26: '||r.codigo,ini,fin,admin_id);
+  END LOOP;
 
   INSERT INTO entidad (nombre, tipo)
   VALUES ('Referencia monetaria H26', 'DATOS')
@@ -399,6 +405,7 @@ BEGIN
   ORDER BY instante;
 
   FOR i IN 1 .. segs.COUNT LOOP
+    IF MOD(i,1000)=0 THEN DBMS_APPLICATION_INFO.SET_ACTION(TO_CHAR(i)||'/50000'); END IF;
     segundos := segs(i);
     dia := FLOOR(segundos / 86400);
 
@@ -408,6 +415,16 @@ BEGIN
     END LOOP;
 
     fh := CAST(ini AS TIMESTAMP) + NUMTODSINTERVAL(segundos, 'SECOND');
+    SELECT id_estacion INTO estacion_dia FROM estacion_servicio
+    WHERE codigo_anh='ANH-FICT-'||TO_CHAR(TRUNC(dia*20/183)+1,'FM000');
+    IF ultimo_turno<>estacion_dia THEN
+      INSERT INTO auditoria(id_usuario,tabla,operacion,id_registro,valor_anterior,valor_nuevo,fecha_hora)
+      VALUES(admin_id,'USUARIO_SISTEMA','UPDATE',TO_CHAR(operador),
+        CASE WHEN ultimo_turno=-1 THEN NULL ELSE 'ESTACION:'||TO_CHAR(ultimo_turno) END,
+        'ESTACION:'||TO_CHAR(estacion_dia),fh-NUMTODSINTERVAL(0.0000001,'SECOND'));
+      ultimo_turno:=estacion_dia;
+    END IF;
+
 
     -- El titular se obtiene del vehiculo; no se generan personas nuevas.
     intentos := 0;
@@ -428,11 +445,11 @@ BEGIN
     LOOP
       b := azar(1, bocas.COUNT);
 
-      EXIT WHEN bcomb(b) = c
+      EXIT WHEN bcomb(b) = c AND bestaciones(b)=estacion_dia
         AND pos_tanque.EXISTS(TO_CHAR(btanques(b)));
 
       intentos := intentos + 1;
-      exigir(intentos < 300, 'Falta un surtidor compatible.');
+      exigir(intentos < 3000, 'Falta un surtidor compatible.');
     END LOOP;
     j := pos_tanque(TO_CHAR(btanques(b)));
 
@@ -544,6 +561,11 @@ BEGIN
         AND d.cantidad > x.capacidad_aplicada_lt;
 
       exigir(SQL%ROWCOUNT = 1, 'La alerta no coincide con la capacidad registrada.');
+      INSERT INTO alerta_operacion(id_alerta,id_transaccion)
+      SELECT id_alerta,tx FROM alerta WHERE clave_deteccion='H26-CAP-'||TO_CHAR(tx);
+    ELSIF NOT es_bidon THEN
+      evaluar_alertas_venta(tx,generadas);
+      alertas_motor:=alertas_motor+generadas;
     END IF;
   END LOOP;
 
@@ -572,7 +594,11 @@ BEGIN
     AND t.estado_despacho = 'DESPACHADA'
     AND d.cantidad <= x.capacidad_aplicada_lt
     AND s.id_combustible = d.id_combustible
-    AND s.id_estacion = u.id_estacion
+    AND u.id_usuario=operador
+    AND s.id_estacion=(SELECT TO_NUMBER(SUBSTR(a.valor_nuevo,10)) FROM auditoria a
+      WHERE a.tabla='USUARIO_SISTEMA' AND a.id_registro=TO_CHAR(operador)
+       AND a.valor_nuevo LIKE 'ESTACION:%' AND a.fecha_hora<=t.fecha_hora
+      ORDER BY a.fecha_hora DESC FETCH FIRST 1 ROW ONLY)
     AND EXISTS (
       SELECT 1
       FROM registro_ruat rr
@@ -612,7 +638,7 @@ BEGIN
     FROM medicion_tanque
     WHERE id_tanque = tanques(i)
       AND fecha_hora = CAST(fin - 1 AS TIMESTAMP)
-                       + INTERVAL '23:59:59' HOUR TO SECOND;
+                       + NUMTODSINTERVAL(86399,'SECOND');
 
     exigir(
       lectura = ROUND(base + entradas + ajustes - salidas, 2)
@@ -630,6 +656,7 @@ BEGIN
     CAST(fin AS TIMESTAMP) - NUMTODSINTERVAL(0.5, 'SECOND')
   );
 
+  DBMS_OUTPUT.PUT_LINE('Alertas del motor PL/SQL: '||alertas_motor);
   DBMS_OUTPUT.PUT_LINE('Cargas normales verificadas: ' || normales);
   DBMS_OUTPUT.PUT_LINE('Llenas: ' || llenos || '; parciales: ' || parciales);
   DBMS_OUTPUT.PUT_LINE(
@@ -654,7 +681,7 @@ DECLARE
     'TIPO_CAMBIO', 'PRECIO_COMBUSTIBLE', 'TRANSACCION',
     'DETALLE_TRANSACCION', 'PERMISO_BIDON', 'RECEPCION_COMBUSTIBLE',
     'REFERENCIA_CONSUMO', 'ALERTA', 'CARGA_VEHICULAR', 'COMPRA_BIDON',
-    'AUDITORIA', 'TIEMPO_VIAJE', 'HISTORIAL_ALERTA', 'VERSION_ESQUEMA'
+    'AUDITORIA', 'TIEMPO_VIAJE', 'HISTORIAL_ALERTA', 'VERSION_ESQUEMA', 'ALERTA_OPERACION'
   );
 BEGIN
   FOR i IN 1 .. v_tablas.COUNT LOOP
@@ -672,6 +699,8 @@ END;
 /
 
 COMMIT;
+BEGIN DBMS_APPLICATION_INFO.SET_MODULE(NULL,NULL); END;
+/
 PROMPT HISTORIAL H26 CONFIRMADO
 
 SELECT TO_CHAR(t.fecha_hora, 'YYYY-MM') AS mes,

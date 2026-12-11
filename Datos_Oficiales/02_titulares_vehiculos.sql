@@ -1,5 +1,5 @@
 -- Oracle SQL*Plus. Ejecutar en una sesion dedicada de pruebas.
--- Requiere el catalogo GASOLINA/DIESEL y los 1000 usuarios SIM-.
+-- Crea 1000 titulares sin cuenta web y 1500 vehiculos. Requiere estaciones y catalogos.
 SET DEFINE OFF
 SET SERVEROUTPUT ON
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK
@@ -15,6 +15,27 @@ DECLARE
   catalogo_cap lista_numeros;
   catalogo_anio lista_numeros;
   catalogo_uso lista_numeros;
+
+  nombres lista_texto := lista_texto(
+    'Andrea Sofia', 'Jose Maria', 'Daniela Luz', 'Gabriela Isabel',
+    'Lucia Elena', 'Emiliana Ines', 'Paola Fernanda', 'Natalia Alejandra',
+    'Elena Victoria', 'Mariana Paz', 'Carolina Irene', 'Claudia Beatriz',
+    'Marcela Julia', 'Ana Maria', 'Veronica Ana', 'Diego Andres',
+    'Mateo Nicolas', 'Luis Alberto', 'Jorge Eduardo', 'Marco Antonio',
+    'Victor Hugo', 'Carlos Daniel', 'Rafael Miguel', 'Pablo Javier',
+    'Bruno David'
+  );
+
+  paternos lista_texto := lista_texto(
+    'Rojas', 'Mendoza', 'Cortez', 'Vargas',
+    'Quispe', 'Lopez', 'Torrico', 'Aguilar'
+  );
+
+  maternos lista_texto := lista_texto(
+    'Arce', 'Rios', 'Salazar', 'Cabrera', 'Mercado', 'Torrejon'
+  );
+
+  indice_persona NUMBER;
 
   colores lista_texto := lista_texto(
     'BLANCO', 'GRIS', 'PLATA', 'NEGRO', 'AZUL', 'ROJO', 'VERDE'
@@ -106,20 +127,18 @@ BEGIN
     RAISE_APPLICATION_ERROR(-20502, 'Este lote de vehiculos ya existe.');
   END IF;
 
-  -- Se vincula con las personas que tienen cuenta en el script anterior.
-  SELECT DISTINCT p.id_persona BULK COLLECT INTO titulares
-  FROM persona p
-  JOIN usuario_sistema u ON u.id_persona = p.id_persona
-  WHERE REGEXP_LIKE(p.ci, '^SIM-[0-9]{8}$', 'c')
-    AND REGEXP_LIKE(
-      u.username, '^(admin|supervisor|analista|operador)[.]fict[.][0-9]{4}$', 'c'
-    )
-  ORDER BY p.id_persona;
-
-  IF titulares.COUNT <> 1000 THEN
-    RAISE_APPLICATION_ERROR(
-      -20503, 'Se requieren las 1000 personas con cuenta del SQL de usuarios.'
-    );
+  -- Mil titulares independientes de las cuatro cuentas de acceso.
+  FOR n IN 1..1000 LOOP
+    indice_persona:=MOD((n-1)*317+153,1000);
+    INSERT INTO persona(ci,nombres,apellidos,email)
+    VALUES('SIM-'||TO_CHAR(6000000+n*7919,'FM00000000'),
+      nombres(MOD(indice_persona,25)+1),
+      paternos(MOD(TRUNC(indice_persona/25),8)+1)||' '||maternos(TRUNC(indice_persona/200)+1),NULL);
+  END LOOP;
+  SELECT id_persona BULK COLLECT INTO titulares FROM persona
+  WHERE REGEXP_LIKE(ci,'^SIM-[0-9]{8}$','c') ORDER BY id_persona;
+  IF titulares.COUNT<>1000 THEN
+    RAISE_APPLICATION_ERROR(-20503,'Se requieren exactamente 1000 titulares sinteticos.');
   END IF;
 
   SELECT id_combustible INTO v_gas

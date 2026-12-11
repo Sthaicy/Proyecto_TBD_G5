@@ -1,5 +1,5 @@
 -- Datos ficticios adicionales y repetibles. No borra ni repuebla datos existentes.
--- Ejecutar como FUEL_APP despues de sql/11_motor_alertas.sql.
+-- Ejecutar como FUEL_APP despues de sql/02_logica_negocio.sql.
 SET SERVEROUTPUT ON
 SET DEFINE OFF
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK

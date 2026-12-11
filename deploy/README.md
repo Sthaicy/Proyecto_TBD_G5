@@ -2,7 +2,7 @@
 
 La misma VM aloja Oracle, backend/frontend y Caddy (HTTPS). No requiere una VM
 adicional. Usa la base compartida existente: los cambios de la demo son reales.
-No ejecutes scripts de creación/población ni elimines volúmenes para desplegar.
+Para sustituir datos utiliza primero documentacion/flujo_alertas.md; estos pasos actualizan solo la web.
 La aplicación local y sus túneles pueden seguir usándose como antes.
 
 ## 1. Preparar DNS y puertos en Azure
@@ -90,9 +90,9 @@ que ya configuraste. El primer /api/me 401 antes del login es normal.
 - Abre desde un celular usando datos móviles para comprobar acceso externo.
 - Entra con analista, operador y administrador según las funciones a mostrar.
 - Registra una carga de prueba y comprueba persistencia al recargar.
-- Si probarás activar/desactivar cuentas, verifica que 07_estado_usuario_web.sql
+- Si probarás activar/desactivar cuentas, verifica que sql/02_logica_negocio.sql
   ya esté instalado y VALID. Reactiva la cuenta al terminar.
-- Instala `sql/11_motor_alertas.sql` y prueba las alertas calculadas con el
+- Instala `sql/02_logica_negocio.sql` y prueba las alertas calculadas con el
   [flujo administrador → operador → auditor](../documentacion/flujo_alertas.md).
   Alertas y dashboard consultan los cambios cada cinco segundos.
 - Revisa CPU/RAM/espacio durante la prueba: docker stats --no-stream, free -h, df -h.

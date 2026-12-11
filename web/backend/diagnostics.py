@@ -19,7 +19,7 @@ def describe_error(exc):
     elif full_code in ('ORA-28000', 'ORA-28001'):
         hint = 'La cuenta Oracle está bloqueada o su contraseña expiró; debe revisarla el administrador.'
     elif full_code in ('ORA-06550', 'ORA-04063', 'ORA-04043', 'ORA-06508'):
-        hint = 'Falta instalar o compilar el motor/procedimientos Oracle. Revisa los scripts SQL 07 a 11 y USER_ERRORS.'
+        hint = 'Falta instalar o compilar el motor/procedimientos Oracle. Revisa los scripts SQL 02 y 03 y USER_ERRORS.'
     elif full_code in ('ORA-00942', 'ORA-01031'):
         hint = 'Faltan permisos o tablas del esquema: revisa los permisos de FUEL_WEB sobre FUEL_APP.'
     elif full_code in ('DPY-6001', 'ORA-12514'):

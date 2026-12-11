@@ -12,6 +12,7 @@ services:
     volumes:
       - oracle-official-data:/opt/oracle/oradata
       - ./sql:/workspace/sql:ro
+      - ./Datos_Oficiales:/workspace/Datos_Oficiales:ro
     healthcheck:
       test:
         - CMD-SHELL

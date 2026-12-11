@@ -278,7 +278,7 @@ def test_user_state_change_rolls_back_if_oracle_rejects_it(client, code, status,
     assert response.status_code == status
     assert message not in response.text
     if code == 6550:
-        assert 'sql/07_estado_usuario_web.sql' in response.json()['detail']
+        assert 'sql/02_logica_negocio.sql' in response.json()['detail']
     assert conn.commits == 0 and conn.rollbacks == 1
     assert 'target' in main.sessions
 
@@ -541,6 +541,8 @@ def test_connection_check_is_read_only(monkeypatch, capsys):
     queries = []
     def query(conn, sql, **params):
         queries.append(sql)
+        if 'FROM all_objects' in sql:
+            return [{'status': 'VALID'}]
         return [{'servidor': 'oracle-azure', 'pdb': 'FREEPDB1'}]
     with use_connection(conn), patch.object(main.db, 'connect_pool'), patch.object(main.db, 'rows', side_effect=query):
         run.main()
