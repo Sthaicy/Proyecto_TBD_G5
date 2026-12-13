@@ -58,6 +58,21 @@ BASE_REPORTE = """
 """
 
 
+CONSUMO_ESPERADO = '''SELECT categoria,combustible,unidad,SUM(real) real,
+                SUM(CASE WHEN esperado IS NOT NULL THEN real END) real_comparable,
+                SUM(esperado) esperado,SUM(CASE WHEN esperado IS NULL THEN real ELSE 0 END) sin_referencia,
+                SUM(CASE WHEN esperado IS NOT NULL THEN 1 ELSE 0 END) ventanas
+                FROM (
+                    SELECT c.categoria,c.combustible,c.unidad, SUM(c.cantidad) real,r.cantidad_esperada esperado
+                    FROM cargas c LEFT JOIN referencia_consumo r ON r.id_tipo_vehiculo=c.id_tipo_vehiculo
+                        AND r.id_tipo_uso=c.id_tipo_uso AND r.id_combustible=c.id_combustible
+                        AND c.cilindrada BETWEEN r.cilindrada_desde AND r.cilindrada_hasta
+                        AND c.fecha>=r.vigente_desde AND (r.vigente_hasta IS NULL OR c.fecha<r.vigente_hasta)
+                    GROUP BY c.categoria,c.combustible,c.unidad,c.id_vehiculo,r.id_referencia,r.cantidad_esperada,
+                        FLOOR((CAST(c.fecha AS DATE)-r.vigente_desde)*1440/r.periodo_minutos)
+                ) GROUP BY categoria,combustible,unidad'''
+
+
 def error_escritura(exc):
     if getattr(exc.args[0], 'code', None) in {2291, 20011, 20114, 20116}:
         raise HTTPException(409, 'Revisa los identificadores y la vigencia. El historial puede impedir el cambio.') from exc
@@ -138,19 +153,7 @@ def registrar_rutas(api, admin):
                 GROUP BY TRUNC(fecha),cilindrada,combustible,unidad'''
             orden = 'dia DESC,cilindrada,combustible,unidad'
         else:
-            consulta = '''SELECT categoria,combustible,unidad,SUM(real) real,
-                SUM(CASE WHEN esperado IS NOT NULL THEN real END) real_comparable,
-                SUM(esperado) esperado,SUM(CASE WHEN esperado IS NULL THEN real ELSE 0 END) sin_referencia,
-                SUM(CASE WHEN esperado IS NOT NULL THEN 1 ELSE 0 END) ventanas
-                FROM (
-                    SELECT c.categoria,c.combustible,c.unidad, SUM(c.cantidad) real,r.cantidad_esperada esperado
-                    FROM cargas c LEFT JOIN referencia_consumo r ON r.id_tipo_vehiculo=c.id_tipo_vehiculo
-                        AND r.id_tipo_uso=c.id_tipo_uso AND r.id_combustible=c.id_combustible
-                        AND c.cilindrada BETWEEN r.cilindrada_desde AND r.cilindrada_hasta
-                        AND c.fecha>=r.vigente_desde AND (r.vigente_hasta IS NULL OR c.fecha<r.vigente_hasta)
-                    GROUP BY c.categoria,c.combustible,c.unidad,c.id_vehiculo,r.id_referencia,r.cantidad_esperada,
-                        FLOOR((CAST(c.fecha AS DATE)-r.vigente_desde)*1440/r.periodo_minutos)
-                ) GROUP BY categoria,combustible,unidad'''
+            consulta = CONSUMO_ESPERADO
             orden = 'categoria,combustible,unidad'
         with db.connection() as conn:
             return listar(conn, f'WITH cargas AS (SELECT * FROM ({BASE_REPORTE}) WHERE {where}) {consulta}',

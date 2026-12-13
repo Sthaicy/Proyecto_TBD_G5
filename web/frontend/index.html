@@ -6,6 +6,10 @@
   <title>Control de combustible</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="charts.css">
+  <link rel="stylesheet" href="leaflet/leaflet.css">
+  <link rel="stylesheet" href="mapa.css">
+  <script defer src="leaflet/leaflet.js"></script>
+  <script defer src="mapa.js"></script>
   <script defer src="charts.js"></script>
   <script defer src="admin.js?v=5"></script>
   <script defer src="operador.js?v=7"></script>
@@ -51,7 +55,6 @@
         <button type="button" data-panel="precios">Precios</button>
         <button type="button" data-panel="directorio">Usuarios</button>
       </nav>
-      <button id="salir" class="sign-out" type="button">Cerrar sesión</button>
     </aside>
 
     <div class="workspace">
@@ -61,6 +64,7 @@
           <span id="iniciales" class="avatar" aria-hidden="true"></span>
           <div><strong id="usuario-activo"></strong><small id="rol-activo"></small></div>
         </div>
+        <button id="salir" class="sign-out" type="button">Cerrar sesión</button>
       </header>
       <main class="content">
         <div class="workspace-actions">
@@ -73,12 +77,49 @@
             <p id="resumen-perfil" class="muted"></p>
           </div>
           <div class="cards" id="totales"></div>
+          <article id="territorio" class="card territorio">
+            <div class="map-heading"><h2>Estaciones de Bolivia</h2><div>
+              <button id="centrar-mapa" type="button">Centrar Bolivia</button>
+              <button id="ampliar-mapa" type="button" aria-expanded="false">Ampliar mapa</button>
+            </div></div>
+            <div class="fields">
+              <label>Buscar estación o municipio<input id="mapa-buscar" type="search"></label>
+              <label>Alertas activas<select id="mapa-riesgo"><option value="">Todas</option><option value="alta">Altas o críticas</option><option value="media">Otras activas</option><option value="normal">Sin alertas activas</option></select></label>
+              <label>Seleccionar estación<select id="mapa-estacion"><option value="">Vista general</option></select></label>
+            </div>
+            <div id="mapa-bolivia" aria-label="Mapa de estaciones en Bolivia"></div>
+            <small>Arrastra para recorrer el mapa. Usa la rueda o haz doble clic sobre la zona que quieras ampliar.</small>
+            <p class="muted" id="mapa-resumen" role="status"></p><p id="mapa-aviso" role="status"></p>
+          </article>
+          <article class="card territorio">
+            <div class="map-heading"><h2 id="alcance-mapa">Análisis nacional</h2><button id="volver-mapa" hidden>Ver vista general</button></div>
+            <p id="ficha-mapa" class="muted"></p>
+            <div class="fields">
+              <label>Período<select id="mapa-dias"><option value="7">7 días</option><option value="30" selected>30 días</option><option value="90">90 días</option></select></label>
+              <label>Hasta<input id="mapa-hasta" type="date"></label>
+              <label id="selector-bomba" hidden>Surtidor<select id="mapa-bomba"></select></label>
+            </div>
+            <p id="analitica-aviso" role="status"></p><button id="analitica-reintentar" hidden>Reintentar</button>
+            <div id="analitica-datos" hidden>
+              <div class="map-heading"><h3>Volumen diario · normal frente al real</h3><label>Unidad<select id="mapa-unidad"></select></label></div>
+              <p class="muted">La referencia es el promedio diario de los 28 días anteriores al período, para la misma unidad y selección.</p>
+              <div id="comparativa"></div>
+              <details><summary>Ver valores diarios y alertas</summary><div id="serie-tabla"></div></details>
+              <h3 id="titulo-alertas-mapa"></h3><div id="mapa-desglose"></div>
+              <button id="mapa-ver-alertas" hidden>Ver alertas de la estación</button>
+              <div id="mapa-local" hidden><h3>Surtidores de la estación</h3><div id="mapa-bombas"></div>
+                <div id="mapa-recientes"><h3>Últimas operaciones del período</h3><div id="mapa-operaciones"></div></div></div>
+              <details><summary>Consumo diario por cilindrada</summary><div id="mapa-cilindradas"></div></details>
+              <details><summary>Consumo real y de referencia por categoría</summary><div id="mapa-categorias"></div></details>
+            </div>
+          </article>
           <article id="analisis-dashboard" class="card dashboard-reportes" hidden>
             <h2>Análisis de consumo</h2>
             <button type="button" data-informe="cilindrada">Consumo diario por cilindrada</button>
             <button type="button" data-informe="esperado">Consumo real frente al esperado</button>
           </article>
-          <div class="dashboard-grid">
+          <h2 id="historico-titulo">Indicadores históricos nacionales</h2>
+          <div class="dashboard-grid" id="historico-nacional">
             <article class="card">
               <h2>Alertas por tipo, nivel y estado</h2>
               <div id="grafica-estados"></div>
@@ -202,6 +243,7 @@
           <article class="card">
             <form id="filtros-alertas">
               <div id="campos-alertas" class="fields">
+                <label id="alertas-estacion-elegida" hidden>Estación del mapa<select name="estacion_id"></select></label>
                 <label>Estado <select id="estado" name="estado">
                 <option value="">Todos los estados</option>
                 <option value="PENDIENTE">Pendiente</option>

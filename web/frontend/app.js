@@ -13,11 +13,11 @@ const perfiles = {
   operador: { nombre: 'Operador de estación', paneles: ['despacho', 'consulta-vehiculo', 'consulta-propietario', 'cargas'] },
   analista: {
     nombre: 'Analista',
-    paneles: ['dashboard', 'cargas', 'alertas'],
-    resumen: 'Consulta indicadores, abastecimientos y evidencia de alertas.',
+    paneles: ['dashboard'],
+    resumen: 'Consulta volúmenes, patrones de consumo e indicadores por estación.',
   },
   supervisor: {
-    nombre: 'Supervisor / fiscalizador',
+    nombre: 'Auditor / fiscalizador',
     paneles: ['alertas', 'dashboard', 'cargas'],
     resumen: 'Consulta los indicadores para priorizar la revisión de alertas.',
   },
@@ -181,6 +181,7 @@ function cerrarDetalle() {
 }
 
 function cerrarVista() {
+  territorio.limpiar();
   usuarioActivo = null;
   panelActivo = null;
   limpiarDespacho();
@@ -308,24 +309,13 @@ async function mostrarDetalle(alerta) {
 }
 
 async function cargarDashboard() {
+  await Promise.all([cargarHistorico(), territorio.cargar()]);
+}
+
+async function cargarHistorico() {
   const sesion = usuarioActivo;
   const datos = await api('dashboard');
   if (sesion !== usuarioActivo) return;
-  const valores = [
-    ['Abastecimientos', datos.totales.cargas],
-    ['Alertas pendientes', datos.totales.pendientes],
-    ['Operaciones con alerta', datos.totales.operaciones],
-  ];
-  el('totales').replaceChildren(...valores.map(([nombre, valor]) => {
-    const card = document.createElement('div');
-    card.className = 'card metric';
-    const label = document.createElement('span');
-    label.textContent = nombre;
-    const valorVisible = document.createElement('strong');
-    valorVisible.textContent = formato.format(valor);
-    card.append(label, valorVisible);
-    return card;
-  }));
   tabla('por-tipo', ['Tipo', 'Nivel', 'Estado', 'Alertas'],
     datos.tipos.map(([tipo, nivel, estado, total]) => [tipo, insignia(nivel), insignia(estado), formato.format(total)]));
   tabla('por-propietario', ['Propietario', 'Vehículos abastecidos', 'Volumen', 'Unidad'],
@@ -410,6 +400,7 @@ async function iniciar() {
   const cuenta = await api('me');
   const perfil = perfiles[cuenta.rol];
   usuarioActivo = cuenta;
+  territorio.limpiar();
   consultaCargas = { q: '', campo: 'todos', offset: 0 };
   offsetDirectorio = 0;
   consultaAlertas = {};
@@ -534,6 +525,7 @@ el('siguiente').onclick = () => ejecutar(() => cargarCargas({ ...consultaCargas,
 el('cerrar-alerta').onclick = cerrarDetalle;
 el('detalle').addEventListener('cancel', event => { event.preventDefault(); cerrarDetalle(); });
 el('limpiar-alertas').onclick = () => ejecutar(() => {
+  territorio.limpiarFiltroAlertas();
   el('filtros-alertas').reset();
   return cargarAlertas(false, {});
 });
@@ -557,11 +549,16 @@ iniciar().catch(error => {
 
 // Poll only the active alert/dashboard panel; preserve the reviewer modal and filters.
 let actualizandoAutomatico = false;
+let proximoDashboard = 0;
 setInterval(async () => {
   const sesion = usuarioActivo;
   if (!sesion || document.hidden || actualizandoAutomatico ||
       !['supervisor', 'analista', 'administrador'].includes(sesion.rol)) return;
   if (!['alertas', 'dashboard'].includes(panelActivo)) return;
+  if (panelActivo === 'dashboard') {
+    if (Date.now() < proximoDashboard) return;
+    proximoDashboard = Date.now() + 60000;
+  }
   actualizandoAutomatico = true;
   try {
     if (panelActivo === 'alertas') await cargarAlertas(false, consultaAlertas, true);

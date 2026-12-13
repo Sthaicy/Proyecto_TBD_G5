@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from . import db
 from .admin import fechas, filtros, listar, router as admin_router
+from .dashboard_mapa import router as mapa_router
 from .diagnostics import describe_error
 from .operador import ALCANCE, PLACA, coincide, normalizar_placa, router as operador_router
 from .reglas_despacho import evaluar
@@ -55,13 +56,14 @@ async def request_guard(request, call_next):
                 return JSONResponse({'detail': 'Origen no autorizado.'}, status_code=403)
     response = await call_next(request)
     response.headers['X-Content-Type-Options'] = 'nosniff'
-    response.headers['Referrer-Policy'] = 'same-origin'
+    response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
     response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
     if request.url.path.startswith('/api/'):
         response.headers['Cache-Control'] = 'no-store'
     elif request.url.path == '/' or request.url.path.endswith(('.html', '.js', '.css')):
         # Revalidate the page and its assets together after a frontend update.
         response.headers['Cache-Control'] = 'no-cache'
+    response.headers['Content-Security-Policy'] += "; img-src 'self' data: https://tile.openstreetmap.org"
     return response
 
 
@@ -273,6 +275,7 @@ def cambiar_estado_usuario(id_usuario: Annotated[int, PathParameter(gt=0)],
 
 @app.get('/api/catalogos')
 def catalogos(account=Depends(user)):
+    allowed(account, 'administrador', 'operador', 'supervisor')
     if account['rol'] == 'operador' and account['estacion'] is None:
         raise HTTPException(403, 'Tu cuenta requiere una estación asignada.')
     operador = account['rol'] == 'operador'
@@ -323,6 +326,7 @@ def cargas(
     placa: str = Query('', max_length=20), titular: str = Query('', max_length=120),
 ):
     filtros = []
+    allowed(account, 'administrador', 'operador', 'supervisor')
     parametros = {'offset': offset}
     rango, valores = fechas(desde, hasta, 't.fecha_hora')
     filtros.extend(rango)
@@ -443,13 +447,22 @@ def registrar(data: Carga, account=Depends(user)):
 
 @app.get('/api/alertas')
 def alertas(request: Request, offset: int = Query(0, ge=0), estado: str = '',
+            estacion_id: int | None = Query(None, gt=0),
             desde: datetime | None = None, hasta: datetime | None = None, account=Depends(user)):
-    allowed(account, 'supervisor', 'analista', 'administrador')
+    allowed(account, 'supervisor', 'administrador')
     if estado and estado not in TRANSITIONS:
         raise HTTPException(422, 'Estado inválido.')
     condiciones, valores = filtros(request.query_params, 'id,placa,regla,estacion,revisor',
                                    'tipo,nivel,placa,estacion,revisor,dias')
     rango, limites = fechas(desde, hasta)
+    if estacion_id:
+        condiciones.append("""id IN (WITH tx_estacion AS (
+            SELECT tx.id_transaccion FROM transaccion tx JOIN surtidor su ON su.id_surtidor=tx.id_surtidor
+            WHERE su.id_estacion=:estacion_id)
+            SELECT a.id_alerta FROM alerta a JOIN tx_estacion t ON t.id_transaccion=a.id_transaccion
+            UNION ALL SELECT ao.id_alerta FROM alerta_operacion ao JOIN tx_estacion t
+            ON t.id_transaccion=ao.id_transaccion)""")
+        valores['estacion_id'] = estacion_id
     if estado:
         condiciones.append('estado=:estado')
         valores['estado'] = estado
@@ -473,7 +486,7 @@ def alertas(request: Request, offset: int = Query(0, ge=0), estado: str = '',
 
 @app.get('/api/alertas/{id}/historial')
 def historial(id: int, account=Depends(user)):
-    allowed(account, 'supervisor', 'analista', 'administrador')
+    allowed(account, 'supervisor', 'administrador')
     with db.connection() as conn:
         return db.rows(conn, '''SELECT h.fecha_hora fecha,COALESCE(u.username,h.usuario_bd) actor,
             h.estado_nuevo estado,h.observacion nota FROM historial_alerta h
@@ -483,7 +496,7 @@ def historial(id: int, account=Depends(user)):
 
 @app.get('/api/alertas/{id}/operaciones')
 def evidencia_operaciones(id: int, offset: int = Query(0, ge=0), account=Depends(user)):
-    allowed(account, 'supervisor', 'analista', 'administrador')
+    allowed(account, 'supervisor', 'administrador')
     with db.connection() as conn:
         return db.rows(conn, """SELECT t.id_transaccion id,t.fecha_hora fecha,v.placa,
             e.nombre estacion,c.nombre combustible,u.simbolo unidad,SUM(d.cantidad) cantidad,
@@ -554,13 +567,17 @@ def dashboard(account=Depends(user)):
                 ROW_NUMBER() OVER (PARTITION BY unidad ORDER BY volumen DESC,id_persona) posicion
             FROM volumenes
         )
-        SELECT nombre,vehiculos,volumen,unidad FROM ordenados
-        WHERE posicion<=100 ORDER BY unidad,posicion''')
+        SELECT CASE WHEN :estadistico=1 THEN 'Propietario '||TO_CHAR(posicion) ELSE nombre END nombre,
+               vehiculos,volumen,unidad FROM ordenados
+        WHERE posicion<=100 ORDER BY unidad,posicion''', estadistico=int(account['rol']=='analista'))
     return {'totales': totals, 'tipos': [[r['tipo'],r['nivel'],r['estado'],r['total']] for r in tipos],
         'reglas': [[r['nombre'] or str(r['id_regla']),r['total'],r['operaciones']] for r in reglas],
         'propietarios': [[r['nombre'],r['vehiculos'],r['volumen'],r['unidad']] for r in propietarios]}
 
 
+
+
+app.include_router(mapa_router(user, allowed))
 app.include_router(admin_router(user, allowed))
 app.include_router(operador_router(user, allowed))
 app.mount('/', StaticFiles(directory=Path(__file__).resolve().parent.parent/'frontend', html=True), name='frontend')

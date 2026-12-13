@@ -24,7 +24,7 @@
 }
 .chart-legend { flex: 1 1 9.25rem; list-style: none; padding: 0; margin: 0; display: grid; gap: .3rem; }
 .chart-legend li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .4rem; font-size: .875rem; }
-.chart-swatch { width: .66rem; height: .66rem; border-radius: .2rem; }
+.chart-swatch { width: .66rem; height: .66rem; border-radius: var(--radius); }
 .chart-unit {
   font-weight: 700;
   margin: 0 0 .75rem;
@@ -56,7 +56,7 @@
 .chart-track, .chart-fill {
   display: block;
   height: .6rem;
-  border-radius: 1rem;
+  border-radius: var(--radius);
 }
 .chart-track { background: #e5f0f4; }
 .chart-fill { background: #2b7089; }

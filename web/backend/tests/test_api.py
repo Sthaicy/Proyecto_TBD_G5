@@ -47,6 +47,24 @@ def test_private_routes_require_session(client):
     assert client.get('/api/dashboard').status_code == 401
 
 
+@pytest.mark.parametrize('ruta', ['/api/dashboard', '/api/dashboard/estaciones',
+                                  '/api/dashboard/analisis?estacion=2&surtidor=4'])
+def test_operador_no_consulta_analitica(client, ruta):
+    role('operador', station=1)
+    with patch.object(main.db, 'connection') as connection:
+        assert client.get(ruta).status_code == 403
+    connection.assert_not_called()
+
+
+@pytest.mark.parametrize('ruta', ['/api/cargas', '/api/catalogos', '/api/alertas',
+                                  '/api/alertas/1/historial', '/api/alertas/1/operaciones'])
+def test_analista_solo_consulta_estadisticas(client, ruta):
+    role('analista')
+    with patch.object(main.db, 'connection') as connection:
+        assert client.get(ruta).status_code == 403
+    connection.assert_not_called()
+
+
 def test_frontend_revalidates_html_and_updated_scripts(client):
     page = client.get('/')
     assert page.status_code == 200
@@ -321,7 +339,7 @@ def test_load_search_filters_station_and_term_before_pagination(client, campo, c
 
 
 def test_general_search_keeps_exact_operation_id(client):
-    role('analista')
+    role('supervisor')
     with use_connection(Connection()), patch.object(main.db, 'rows', return_value=[]) as rows:
         response = client.get('/api/cargas', params={'q': '2458'})
     assert response.status_code == 200
@@ -330,7 +348,7 @@ def test_general_search_keeps_exact_operation_id(client):
 
 
 def test_load_search_rejects_unknown_fields_and_long_terms(client):
-    role('analista')
+    role('supervisor')
     assert client.get('/api/cargas', params={'campo': 'fecha', 'q': 'hoy'}).status_code == 422
     assert client.get('/api/cargas', params={'q': 'a' * 121}).status_code == 422
 
