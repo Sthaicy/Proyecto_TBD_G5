@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from . import db
+from .admin_operaciones import auditar
 
 
 PLACA = "REPLACE(REPLACE(UPPER({}), '-', ''), ' ', '')"
@@ -119,6 +120,7 @@ def router(user, allowed):
 
     @api.get('/vehiculos')
     def vehiculos(placa: str = Query('', max_length=20), marca: str = Query('', max_length=60),
+                  categoria: str = Query('', max_length=40),
                   combustible: str = Query('', max_length=30), estado: str = Query('', max_length=10),
                   offset: int = Query(0, ge=0), account=Depends(operador)):
         parametros = {'estacion': account['estacion'], 'offset': offset}
@@ -126,7 +128,7 @@ def router(user, allowed):
         if termino := normalizar_placa(placa):
             condiciones.append(f"INSTR({PLACA.format('placa')},:placa)>0")
             parametros['placa'] = termino
-        for campo, valor in (('marca', marca), ('combustible', combustible), ('estado', estado)):
+        for campo, valor in (('marca', marca), ('categoria', categoria), ('combustible', combustible), ('estado', estado)):
             if valor.strip():
                 condiciones.append('UPPER(estado)=UPPER(:estado)' if campo == 'estado' else coincide(campo, campo))
                 parametros[campo] = valor.strip()
@@ -202,6 +204,8 @@ def router(user, allowed):
                 cur.execute('''INSERT INTO registro_ruat(id_persona,id_vehiculo,nro_inscripcion,fecha_inicio)
                     VALUES(:persona,:vehiculo,:inscripcion,CURRENT_DATE)''',
                     persona=persona, vehiculo=vehiculo, inscripcion=data.inscripcion)
+            auditar(conn, account, 'VEHICULO', 'INSERT', vehiculo,
+                    f'Alta operativa de placa {placa} en estación {account["estacion"]}')
             conn.commit()
         return {'placa': placa}
 

@@ -260,9 +260,9 @@ async function cargarAlertas(agregar = false, consulta = consultaAlertas, automa
   if (!agregar && !automatico) cerrarDetalle();
   listaAlertas = agregar ? listaAlertas.concat(datos) : datos;
   el('alertas-mas').hidden = datos.length < paginaTamano;
-  tabla('lista-alertas', ['Fecha (Bolivia)', 'ID', 'Tipo', 'Nivel', 'Estado', 'Placa', 'Estación', 'Analista', 'Días transcurridos'],
+  tabla('lista-alertas', ['Fecha (Bolivia)', 'ID', 'Tipo', 'Nivel', 'Estado', 'Placa', 'Estación', 'Departamento', 'Municipio', 'Analista', 'Días transcurridos'],
     listaAlertas.map(a => [fechaVisible(a.fecha), a.id, a.tipo, insignia(a.nivel), insignia(a.estado),
-      a.placa, a.estacion, a.revisor, a.dias]), undefined, i => mostrarDetalle(listaAlertas[i]));
+      a.placa, a.estacion, a.departamento, a.municipio, a.revisor, a.dias]), undefined, i => mostrarDetalle(listaAlertas[i]));
 }
 
 async function mostrarDetalle(alerta) {
@@ -385,6 +385,7 @@ async function cargarDirectorio(offset = offsetDirectorio, consulta = consultaUs
 }
 
 async function cargarPanel() {
+  cargarFiltros(panelActivo);
   switch (panelActivo) {
     case 'dashboard': return cargarDashboard();
     case 'cargas': return cargarCargas();
@@ -508,6 +509,7 @@ el('salir').onclick = () => ejecutar(async () => {
 });
 el('recargar').onclick = () => ejecutar(async () => {
   mensaje();
+  consultaCatalogo = null;
   if (panelActivo === 'despacho') {
     await actualizarEstacion(usuarioActivo);
     if (el('placa-despacho').value.trim()) await buscarDespacho(el('placa-despacho').value.trim());

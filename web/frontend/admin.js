@@ -33,10 +33,10 @@ const etiquetaCampo = campo => nombresCampos[campo] ??
 const campos = texto => texto.split(' ');
 const configAdmin = {
   estaciones: ['Estaciones', 'q departamento municipio estado combustible', 'id codigo nombre departamento municipio surtidores combustible estado', 'Nombre o código ANH'],
-  vehiculos: ['Vehículos', 'q categoria combustible cilindrada propietario estado', 'placa marca modelo anio categoria combustible cilindrada capacidad propietario estado', 'Placa, marca, modelo o propietario'],
+  vehiculos: ['Vehículos', 'q categoria combustible cilindrada estado', 'placa marca modelo anio categoria combustible cilindrada capacidad propietario estado', 'Placa, marca, modelo o propietario'],
   propietarios: ['Propietarios', 'q', 'propietario documento telefono vehiculos volumen estado', 'Ej. María Pérez o 1234567'],
-  reportes: ['Reportes', 'desde hasta combustible categoria estacion', 'dia cilindrada combustible unidad real vehiculos'],
-  auditoria: ['Auditoría', 'q desde hasta usuario objeto operacion', 'fecha usuario rol_actual objeto operacion anterior nuevo', 'Ej. Usuarios, ACTIVO o UPDATE'],
+  reportes: ['Reportes', 'desde hasta combustible nivel estacion', 'dia cilindrada combustible unidad real vehiculos'],
+  auditoria: ['Auditoría', 'q desde hasta usuario objeto operacion', 'fecha usuario rol_actual objeto operacion anterior nuevo', 'Ej. Usuarios, actualización o código de operación'],
   reglas: ['Reglas', 'q tipo combustible alcance estado vigencia fecha', 'id descripcion tipo combustible alcance umbral periodo vigente_desde vigente_hasta vigencia', 'Identificador, descripción o tipo de regla'],
   precios: ['Precios', 'q combustible tarifa vigencia fecha', 'id combustible tarifa precio_bs unidad vigente_desde vigente_hasta vigencia', 'Combustible o tarifa'],
 };
@@ -54,16 +54,75 @@ const rotulosInforme = {
   esperado: 'Consumo real frente al esperado por categoría',
 };
 
+const catalogosPorModulo = {
+  cargas: ['combustible','categoria','estado'],
+  estaciones: ['departamento','municipio','combustible'],
+  vehiculos: ['categoria','combustible'],
+  'consulta-vehiculo': ['categoria','combustible'],
+  alertas: ['tipo','departamento','municipio'],
+  reportes: ['combustible'], auditoria: ['objeto','operacion'],
+  reglas: ['combustible'], precios: ['combustible'],
+};
+
+function llenarSelector(select, opciones, vacio = 'Sin opciones disponibles') {
+  const anterior = select.value;
+  select.replaceChildren(new Option(opciones.length ? 'Todos' : vacio, ''),
+    ...opciones.map(v => new Option(v, v)));
+  if (opciones.includes(anterior)) select.value = anterior;
+  select.disabled = !opciones.length;
+}
+
+let sesionCatalogo, consultaCatalogo;
+async function cargarFiltros(modulo) {
+  const sesion = usuarioActivo;
+  if (!catalogosPorModulo[modulo] || (modulo === 'cargas' && sesion.rol !== 'administrador')) return;
+  const form = el('filtros-' + modulo);
+  const selects = [...form.querySelectorAll('select[data-catalogo]')];
+  if (sesion !== sesionCatalogo || !consultaCatalogo) {
+    sesionCatalogo = sesion;
+    consultaCatalogo = api('filtros');
+  }
+  try {
+    const opciones = await consultaCatalogo;
+    if (sesion !== usuarioActivo) return;
+    for (const select of selects) {
+      if (select.name !== 'municipio') llenarSelector(select, opciones[select.name] ?? []);
+    }
+    const departamento = form.elements.departamento;
+    if (departamento) {
+      const municipio = form.elements.municipio;
+      const actualizar = () => llenarSelector(municipio, (opciones.municipio ?? [])
+        .filter(m => m.departamento === departamento.value).map(m => m.nombre),
+        departamento.value ? 'Sin municipios registrados' : 'Elige un departamento');
+      departamento.onchange = () => { municipio.value = ''; actualizar(); };
+      form.onreset = () => queueMicrotask(actualizar);
+      actualizar();
+    }
+  } catch (error) {
+    if (sesion !== usuarioActivo) return;
+    consultaCatalogo = null;
+    for (const select of selects) llenarSelector(select, [], 'Error de carga · Actualizar datos');
+    if (panelActivo === modulo) mensaje(error.message, true);
+  }
+}
+
 function filtroCampo(campo, placeholder, modulo) {
   const label = document.createElement('label');
   const etiquetasModulo = {
     propietarios: { q: 'Nombre o CI' },
     'consulta-propietario': { q: 'CI, nombre o placa' },
-    reportes: { categoria: 'Nivel' },
     auditoria: { q: 'Buscar en los cambios', usuario: 'Cuenta que hizo el cambio' },
   };
   label.textContent = etiquetasModulo[modulo]?.[campo] ??
     (campo === 'fecha' ? 'Vigente en la fecha' : etiquetaCampo(campo));
+  if (catalogosPorModulo[modulo]?.includes(campo)) {
+    const select = document.createElement('select');
+    select.name = campo;
+    select.dataset.catalogo = campo;
+    llenarSelector(select, [], 'Cargando…');
+    label.append(select);
+    return label;
+  }
   const opciones = {
     estado: estadosFiltro[modulo],
     vigencia: ['VIGENTE', 'PROGRAMADA', 'VENCIDA', ...(modulo === 'reglas' ? ['INACTIVA'] : [])],
@@ -85,9 +144,7 @@ function filtroCampo(campo, placeholder, modulo) {
   if (placeholder) input.placeholder = placeholder;
   label.append(input);
   const ayuda = campo === 'dias'
-    ? 'Busca una cantidad exacta de días desde la alerta. El conteo se detiene al atenderla o descartarla.'
-    : modulo === 'reportes' && campo === 'categoria' ? 'Filtra por categoría vehicular.'
-    : modulo === 'auditoria' && campo === 'objeto' ? 'Ej. usuarios, reglas o precios.' : '';
+    ? 'Busca una cantidad exacta de días desde la alerta. El conteo se detiene al atenderla o descartarla.' : '';
   if (ayuda) {
     const texto = document.createElement('small');
     texto.textContent = ayuda;
@@ -191,8 +248,8 @@ function prepararAdmin() {
       acciones.append(botonAdmin('Exportar página CSV', exportarInforme));
     }
   }
-  el('campos-cargas').append(...campos('desde hasta combustible categoria estado').map(c => filtroCampo(c)));
-  el('campos-alertas').append(...campos('q desde hasta tipo nivel placa estacion revisor dias').map(c => filtroCampo(c)));
+  el('campos-cargas').append(...campos('desde hasta combustible categoria estado').map(c => filtroCampo(c, '', 'cargas')));
+  el('campos-alertas').append(...campos('q desde hasta tipo nivel departamento municipio placa estacion revisor dias').map(c => filtroCampo(c, '', 'alertas')));
   el('cerrar-fila').onclick = () => el('detalle-fila').close();
   document.querySelectorAll('[data-informe]').forEach(button => {
     button.onclick = () => ejecutar(() => {
@@ -295,7 +352,8 @@ async function editarAdmin(id, fila, versionar = false) {
       if (step) input.step = step;
     }
     if (max) input.maxLength = max;
-    if (lista) input.append(new Option(requerido ? 'Selecciona' : 'Todos / sin valor', ''),
+    if (lista) input.append(new Option(requerido ? (lista.length ? 'Selecciona' : 'Sin opciones disponibles')
+      : clave === 'combustible' ? 'Todos los combustibles' : 'Todos / sin valor', ''),
       ...lista.map(o => new Option(o.nombre ?? o, o.id ?? o)));
     if (tipo === 'datetime-local') input.step = 1;
     input.value = valor ?? '';

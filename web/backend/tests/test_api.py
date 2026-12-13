@@ -381,15 +381,22 @@ def test_registration_is_single_transaction(client):
     assert 'LOCALTIMESTAMP' in inserts[0]
 
 
-def test_dispatch_over_capacity_is_rejected_before_insert(client):
+def test_dispatch_over_capacity_can_be_quoted_and_saved(client):
     role('operador'); conn = Connection()
-    with use_connection(conn), patch.object(main.db, 'rows', return_value=[{'capacidad': 20}]):
+    contexto = {'capacidad': 20, 'beneficio': None, 'unidad': 'L', 'combustible': 1, 'persona': 2}
+    precio = {'codigo': 'INTERNACIONAL', 'id': 1, 'tarifa': 1, 'precio_bs': 5}
+    datos = {'vehiculo': 1, 'surtidor': 1, 'cantidad': '20.01'}
+    with use_connection(conn), patch.object(main.db, 'rows', side_effect=[
+        [contexto], [precio], [contexto], [precio]
+    ]), patch.object(main, 'evaluar', return_value=1):
+        cotizacion = client.post('/api/cargas/cotizacion', headers=HEADERS, json=datos)
+        assert cotizacion.status_code == 200
+        assert float(cotizacion.json()['total_bs']) == 100.05
         response = client.post('/api/cargas', headers=HEADERS,
-            json={'vehiculo': 1, 'surtidor': 1, 'precio': 1, 'cantidad': '20.01'})
-    assert response.status_code == 409
-    assert 'capacidad' in response.json()['detail']
-    assert conn.commits == 0
-    assert not any(sql.startswith('INSERT') for sql in conn.sql)
+            json={**datos, 'cotizacion': cotizacion.json()['cotizacion']})
+    assert response.status_code == 201
+    assert response.json()['alertas_generadas'] == 1
+    assert conn.commits == 1
 
 
 def test_dispatch_alert_is_committed_with_sale(client):

@@ -110,8 +110,7 @@ function actualizarMonto() {
   const cantidad = input.valueAsNumber;
   el('unidad-oferta').textContent = oferta ? `Unidad: ${oferta.unidad}` : '';
   const aviso = oferta?.capacidad && cantidad > oferta.capacidad
-    ? `Alerta: supera la capacidad de ${formato.format(oferta.capacidad)} L. Reduce la cantidad para continuar.` : '';
-  input.setCustomValidity(aviso);
+    ? `La cantidad supera la capacidad registrada de ${formato.format(oferta.capacidad)} L. Verifica la cantidad antes de confirmar.` : '';
   el('alerta-capacidad').textContent = aviso;
   const boton = el('registro').querySelector('[type="submit"]');
   boton.disabled = true;
@@ -298,7 +297,7 @@ async function consultarOperador(id, consulta = estadosOperador.get(id).consulta
 
 function prepararOperador() {
   for (const [id, titulo, filtros] of [
-    ['consulta-vehiculo', 'Consultar vehículo', ['placa', 'marca', 'combustible', 'estado']],
+    ['consulta-vehiculo', 'Consultar vehículo', ['placa', 'marca', 'categoria', 'combustible', 'estado']],
     ['consulta-propietario', 'Consultar propietario', ['q']],
   ]) {
     const section = document.createElement('section');

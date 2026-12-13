@@ -45,7 +45,7 @@ SOLAPE = '''(vigente_hasta IS NULL OR vigente_hasta>:desde)
     AND (:hasta IS NULL OR vigente_desde<:hasta)'''
 
 BASE_REPORTE = """
-    SELECT t.fecha_hora fecha,cv.id_vehiculo,d.id_combustible,v.id_tipo_uso,f.id_tipo_vehiculo,
+    SELECT t.id_transaccion,t.fecha_hora fecha,cv.id_vehiculo,d.id_combustible,v.id_tipo_uso,f.id_tipo_vehiculo,
         tv.nombre categoria,f.cilindrada_cc cilindrada,c.nombre combustible,e.nombre estacion,
         um.simbolo unidad,d.cantidad
     FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
@@ -145,6 +145,14 @@ def registrar_rutas(api, admin):
                 desde: datetime | None = None, hasta: datetime | None = None,
                 offset: int = Query(0, ge=0), account=Depends(admin)):
         condiciones, valores = filtros(request.query_params, '', 'combustible,categoria,estacion')
+        nivel = request.query_params.get('nivel')
+        if nivel:
+            if nivel not in ('BAJA', 'MEDIA', 'ALTA', 'CRITICA'):
+                raise HTTPException(422, 'Nivel de alerta inválido.')
+            condiciones.append("""id_transaccion IN (SELECT id_transaccion FROM alerta WHERE nivel=:nivel
+                UNION ALL SELECT ao.id_transaccion FROM alerta_operacion ao JOIN alerta a ON a.id_alerta=ao.id_alerta
+                WHERE a.nivel=:nivel)""")
+            valores['nivel'] = nivel
         rango, limites = fechas(desde, hasta)
         where = ' AND '.join(condiciones + rango) or '1=1'
         if vista == 'cilindrada':

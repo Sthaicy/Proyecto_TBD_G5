@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import db
 from .admin import fechas, filtros, listar, router as admin_router
 from .dashboard_mapa import router as mapa_router
+from .filtros_ui import opciones_filtros
 from .diagnostics import describe_error
 from .operador import ALCANCE, PLACA, coincide, normalizar_placa, router as operador_router
 from .reglas_despacho import evaluar
@@ -273,6 +274,13 @@ def cambiar_estado_usuario(id_usuario: Annotated[int, PathParameter(gt=0)],
     return {'estado': data.estado}
 
 
+@app.get('/api/filtros')
+def catalogos_filtros(account=Depends(user)):
+    allowed(account, 'administrador', 'operador', 'supervisor')
+    with db.connection() as conn:
+        return opciones_filtros(conn, account['rol'])
+
+
 @app.get('/api/catalogos')
 def catalogos(account=Depends(user)):
     allowed(account, 'administrador', 'operador', 'supervisor')
@@ -453,7 +461,7 @@ def alertas(request: Request, offset: int = Query(0, ge=0), estado: str = '',
     if estado and estado not in TRANSITIONS:
         raise HTTPException(422, 'Estado inválido.')
     condiciones, valores = filtros(request.query_params, 'id,placa,regla,estacion,revisor',
-                                   'tipo,nivel,placa,estacion,revisor,dias')
+                                   'tipo,nivel,placa,estacion,revisor,dias,departamento,municipio')
     rango, limites = fechas(desde, hasta)
     if estacion_id:
         condiciones.append("""id IN (WITH tx_estacion AS (
@@ -469,6 +477,7 @@ def alertas(request: Request, offset: int = Query(0, ge=0), estado: str = '',
     with db.connection() as conn:
         return listar(conn, '''SELECT a.id_alerta id,a.id_transaccion operacion,a.estado,a.nivel,a.detalle evidencia,
             r.descripcion regla,tr.codigo tipo,a.fecha,v.placa,a.origen_evidencia origen,e.nombre estacion,
+            dep.nombre departamento,mun.nombre municipio,
             u.username revisor,a.fecha_revision,a.observacion_revision,a.valor_observado,a.valor_umbral_aplicado,
             um.simbolo unidad,a.inicio_ventana,a.fin_ventana,a.id_referencia,
             GREATEST(0,TRUNC(CAST(CASE WHEN a.estado IN ('ATENDIDA','DESCARTADA')
@@ -479,6 +488,8 @@ def alertas(request: Request, offset: int = Query(0, ge=0), estado: str = '',
             LEFT JOIN vehiculo v ON v.id_vehiculo=COALESCE(a.id_vehiculo,cv.id_vehiculo)
             LEFT JOIN surtidor s ON s.id_surtidor=t.id_surtidor
             LEFT JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
+            LEFT JOIN municipio mun ON mun.id_municipio=e.id_municipio
+            LEFT JOIN departamento dep ON dep.id_departamento=mun.id_departamento
             LEFT JOIN usuario_sistema u ON u.id_usuario=a.id_usuario_revisor
             LEFT JOIN unidad_medida um ON um.id_unidad=a.id_unidad_evaluacion''',
             condiciones + rango, {**valores, **limites}, 'fecha DESC,id DESC', offset)

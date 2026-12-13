@@ -61,11 +61,15 @@ MODULOS = {
                 WHEN 'REGLA' THEN 'Reglas' WHEN 'PRECIO_COMBUSTIBLE' THEN 'Precios'
                 WHEN 'ESTACION_SERVICIO' THEN 'Estaciones' WHEN 'VEHICULO' THEN 'Vehículos'
                 WHEN 'ALERTA' THEN 'Alertas' WHEN 'TRANSACCION' THEN 'Abastecimientos'
-                ELSE a.tabla END objeto,a.tabla tabla_oracle,a.operacion,
+                ELSE INITCAP(REPLACE(a.tabla,'_',' ')) END objeto,a.tabla tabla_oracle,
+            CASE UPPER(a.operacion) WHEN 'INSERT' THEN 'Inserción' WHEN 'UPDATE' THEN 'Actualización'
+                WHEN 'DELETE' THEN 'Eliminación' WHEN 'LOGIN' THEN 'Inicio de sesión'
+                WHEN 'LOGOUT' THEN 'Cierre de sesión' ELSE a.operacion END operacion,
+            a.operacion codigo_operacion,
             a.id_registro registro,a.valor_anterior anterior,a.valor_nuevo nuevo
         FROM auditoria a LEFT JOIN usuario_sistema u ON u.id_usuario=a.id_usuario
         LEFT JOIN rol r ON r.id_rol=u.id_rol
-    """, 'fecha DESC,id DESC', 'usuario,rol_actual,objeto,tabla_oracle,operacion,anterior,nuevo', 'usuario,objeto,operacion'),
+    """, 'fecha DESC,id DESC', 'id,usuario,rol_actual,objeto,tabla_oracle,operacion,codigo_operacion,anterior,nuevo', 'usuario,objeto,operacion'),
     'reglas': (f"""
         SELECT r.id_regla id,r.descripcion,tr.codigo tipo,tr.categoria categoria_regla,
             tp.nombre periodo,tv.nombre alcance,r.valor_limite umbral,tr.unidad_valor unidad,
@@ -108,7 +112,7 @@ def filtros(params, columnas, campos):
                     raise HTTPException(422, 'Escribe un número entero válido.')
                 condiciones.append(f'{campo}=:{campo}')
                 valores[campo] = int(valor)
-            elif campo in {'estado', 'vigencia', 'nivel', 'operacion'}:
+            elif campo in {'estado', 'vigencia', 'nivel', 'operacion', 'objeto', 'departamento', 'municipio'}:
                 condiciones.append(f'UPPER({campo})=:{campo}')
                 valores[campo] = valor.upper()
             else:
