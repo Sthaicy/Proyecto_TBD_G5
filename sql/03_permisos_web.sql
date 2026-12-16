@@ -20,7 +20,7 @@ GRANT SELECT, INSERT ON FUEL_APP.transaccion TO FUEL_WEB;
 GRANT SELECT, INSERT ON FUEL_APP.carga_vehicular TO FUEL_WEB;
 GRANT SELECT, INSERT ON FUEL_APP.detalle_transaccion TO FUEL_WEB;
 GRANT SELECT ON FUEL_APP.alerta TO FUEL_WEB;
-GRANT UPDATE (estado, id_usuario_revisor, fecha_revision, observacion_revision) ON FUEL_APP.alerta TO FUEL_WEB;
+GRANT UPDATE (estado, id_usuario_revisor, id_usuario_responsable, fecha_revision, observacion_revision) ON FUEL_APP.alerta TO FUEL_WEB;
 GRANT SELECT ON FUEL_APP.municipio TO FUEL_WEB;
 GRANT SELECT ON FUEL_APP.departamento TO FUEL_WEB;
 GRANT SELECT ON FUEL_APP.ficha_aduana TO FUEL_WEB;
@@ -30,6 +30,7 @@ GRANT SELECT ON FUEL_APP.tipo_uso TO FUEL_WEB;
 GRANT SELECT ON FUEL_APP.tipo_periodo TO FUEL_WEB;
 GRANT SELECT ON FUEL_APP.referencia_consumo TO FUEL_WEB;
 GRANT SELECT, INSERT ON FUEL_APP.auditoria TO FUEL_WEB;
+GRANT INSERT ON FUEL_APP.auth_access_log TO FUEL_WEB;
 GRANT INSERT, UPDATE ON FUEL_APP.regla TO FUEL_WEB;
 GRANT SELECT, INSERT, DELETE ON FUEL_APP.regla_combustible TO FUEL_WEB;
 GRANT INSERT ON FUEL_APP.precio_combustible TO FUEL_WEB;
@@ -43,10 +44,19 @@ GRANT INSERT ON FUEL_APP.vehiculo TO FUEL_WEB;
 GRANT INSERT ON FUEL_APP.vehiculo_combustible TO FUEL_WEB;
 GRANT INSERT ON FUEL_APP.registro_ruat TO FUEL_WEB;
 GRANT SELECT ON FUEL_APP.registro_beneficio TO FUEL_WEB;
+GRANT SELECT ON FUEL_APP.entidad TO FUEL_WEB;
+GRANT SELECT ON FUEL_APP.tanque TO FUEL_WEB;
+GRANT SELECT ON FUEL_APP.v_balance_tanque TO FUEL_WEB;
+GRANT SELECT ON FUEL_APP.v_conciliacion_tanque TO FUEL_WEB;
+GRANT SELECT, INSERT ON FUEL_APP.recepcion_combustible TO FUEL_WEB;
+GRANT SELECT, INSERT ON FUEL_APP.medicion_tanque TO FUEL_WEB;
+GRANT SELECT, INSERT ON FUEL_APP.ajuste_inventario TO FUEL_WEB;
 GRANT EXECUTE ON FUEL_APP.evaluar_alertas_venta TO FUEL_WEB;
 GRANT EXECUTE ON FUEL_APP.validar_parametros_alerta TO FUEL_WEB;
 GRANT EXECUTE ON FUEL_APP.cambiar_estado_usuario_web TO FUEL_WEB;
+GRANT EXECUTE ON FUEL_APP.bloquear_stock_surtidor TO FUEL_WEB;
 GRANT SELECT ON FUEL_APP.alerta_operacion TO FUEL_WEB;
+GRANT SELECT ON FUEL_APP.evaluacion_regla TO FUEL_WEB;
 -- La instalacion inicial puede preceder a la migracion de indicadores.
 BEGIN
  FOR v IN (SELECT view_name FROM all_views WHERE owner='FUEL_APP' AND view_name IN

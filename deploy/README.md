@@ -2,7 +2,7 @@
 
 La misma VM aloja Oracle, backend/frontend y Caddy (HTTPS). No requiere una VM
 adicional. Usa la base compartida existente: los cambios de la demo son reales.
-Estos pasos actualizan solo la web. El reemplazo de datos mediante
+Estos pasos actualizan la web y sus dependencias SQL sin reemplazar datos. El reemplazo mediante
 `sql/actualizar_base.sql` es una operación distinta que requiere respaldo previo.
 La aplicación local y sus túneles pueden seguir usándose como antes.
 
@@ -24,7 +24,7 @@ Comprueba que no haya otro servicio usando esos puertos antes de arrancar Caddy.
 Desde la raíz del repositorio EN TU COMPUTADORA:
 
 ```bash
-tar --exclude='.env' --exclude='__pycache__' --exclude='*.pyc' --exclude='.pytest_cache' -czf /tmp/tbd-web-azure.tar.gz web deploy compose.azure.yml .dockerignore
+tar --exclude='.env' --exclude='__pycache__' --exclude='*.pyc' --exclude='.pytest_cache' -czf /tmp/tbd-web-azure.tar.gz web sql scripts deploy compose.azure.yml .dockerignore
 scp -i ~/Descargas/key-tbd-g5.pem /tmp/tbd-web-azure.tar.gz sthaicy@IP_PUBLICA_AZURE:~/
 ```
 
@@ -42,6 +42,11 @@ sudo docker compose ps
 
 Espera a que Oracle esté healthy. El paquete presupone que docker-compose.yml y
 el .env administrativo ya existen en esa carpeta. No los sustituye.
+
+Antes de construir el backend, detener los clientes que escriben, crear un respaldo
+y abrir SQL*Plus con `sudo docker compose exec oracle sqlplus -L FUEL_APP@//localhost:1521/FREEPDB1`.
+Ejecutar `@/workspace/sql/actualizar_sistema.sql` y comprobar que termine sin errores.
+Conserva los datos y cuentas; actualiza la severidad de las alertas calculadas.
 
 ## 3. Variables privadas de la VM
 
@@ -91,10 +96,11 @@ que ya configuraste. El primer /api/me 401 antes del login es normal.
 - Abre desde un celular usando datos móviles para comprobar acceso externo.
 - Entra con analista, operador y administrador según las funciones a mostrar.
 - Registra una carga de prueba y comprueba persistencia al recargar.
-- Si probarás activar/desactivar cuentas, verifica que sql/02_logica_negocio.sql
-  ya esté instalado y VALID. Reactiva la cuenta al terminar.
-- Instala `sql/02_logica_negocio.sql` y prueba las alertas calculadas con el
-  flujo administrador → operador → auditor, con una regla vigente y ventas de prueba.
+- Para actualizar una base existente, instala `sql/actualizar_sistema.sql` como
+  FUEL_APP. Incluye seguimiento (08), motor (02), accesos, idempotencia,
+  indicadores y permisos. No ejecuta el reemplazo de datos.
+- Prueba activar/desactivar cuentas y reactiva la cuenta al terminar.
+- Prueba el flujo administrador → operador → auditor con una regla vigente.
   Alertas consultan cada cinco segundos; dashboard, como máximo una vez por minuto.
 - Revisa CPU/RAM/espacio durante la prueba: docker stats --no-stream, free -h, df -h.
 - Ajusta el apagado automático para que no interrumpa la presentación.
@@ -119,8 +125,9 @@ Puedes retirar las reglas 80/443 si ya no necesitas acceso público.
 
 ## Operación y evidencias
 
-Antes de publicar esta versión ejecutar `sql/actualizar_infraestructura.sql` como
-FUEL_APP: instala las vistas/permisos de indicadores sin reemplazar los datos.
+Antes de publicar esta versión ejecutar `sql/actualizar_sistema.sql` como
+FUEL_APP: instala seguimiento, motor, accesos, idempotencia y vistas/permisos
+de indicadores sin reemplazar los datos.
 Los ejecutores administrativos están en `scripts/operacion_oracle.py`,
 `scripts/instalar_operacion.py` y `scripts/monitorear_infraestructura.py`;
 cada uno dispone de ayuda mediante `--help`.

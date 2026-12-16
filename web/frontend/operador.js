@@ -6,6 +6,49 @@ let vehiculoDespacho, ofertasDespacho = [], sugerenciaTimer, solicitudDespacho =
 let guardandoDespacho = false;
 let solicitudAlta = 0;
 let solicitudCotizacion = 0, timerCotizacion, cotizacionDespacho;
+const pendientesDespachoStorage = 'fuel-pending-dispatches-v1';
+
+function huellaDespacho(cobro) {
+  return `${usuarioActivo.id}:${cobro.vehiculo}:${cobro.surtidor}:${Number(cobro.cantidad).toFixed(2)}`;
+}
+
+function leerPendientesDespacho() {
+  const pendientes = JSON.parse(localStorage.getItem(pendientesDespachoStorage) || '{}');
+  if (!pendientes || typeof pendientes !== 'object' || Array.isArray(pendientes)) {
+    throw new Error('El registro de reintentos está dañado; no se enviará el despacho.');
+  }
+  return pendientes;
+}
+
+function claveIdempotencia(cobro) {
+  try {
+    const pendientes = leerPendientesDespacho();
+    const huella = huellaDespacho(cobro);
+    if (pendientes[huella] !== undefined) {
+      if (typeof pendientes[huella] !== 'string' || !/^[a-f0-9]{32}$/.test(pendientes[huella])) {
+        throw new Error('La clave guardada para reintentar no es válida.');
+      }
+      return pendientes[huella];
+    }
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    const clave = [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
+    pendientes[huella] = clave;
+    localStorage.setItem(pendientesDespachoStorage, JSON.stringify(pendientes));
+    return clave;
+  } catch {
+    throw new Error('No se pudo guardar una clave segura para reintentar sin duplicar la venta.');
+  }
+}
+
+function quitarClaveIdempotencia(cobro) {
+  const pendientes = leerPendientesDespacho();
+  delete pendientes[huellaDespacho(cobro)];
+  if (Object.keys(pendientes).length) {
+    localStorage.setItem(pendientesDespachoStorage, JSON.stringify(pendientes));
+  } else {
+    localStorage.removeItem(pendientesDespachoStorage);
+  }
+}
 
 function placaNormalizada(placa) {
   return placa.trim().toUpperCase().replace(/[ -]/g, '');
@@ -137,6 +180,11 @@ function actualizarMonto() {
         li.textContent = `${tarifa}: ${formato.format(tramo.cantidad)} ${resultado.unidad} × ${formatoPrecio.format(tramo.precio_bs)} Bs = ${formatoBs.format(tramo.monto_bs)} Bs`;
         return li;
       }));
+      if (resultado.limite_subvencionado !== null && resultado.limite_subvencionado !== undefined) {
+        const cupo = document.createElement('li');
+        cupo.textContent = `Cupo subvencionado: ${formato.format(resultado.consumido_subvencionado)} L consumidos de ${formato.format(resultado.limite_subvencionado)} L; disponible ${formato.format(resultado.disponible_subvencionado)} L.`;
+        tramos.append(cupo);
+      }
       tramos.hidden = false;
       boton.disabled = false;
     } catch (error) {
@@ -149,6 +197,15 @@ async function registrarDespacho() {
   if (guardandoDespacho || !cotizacionDespacho || el('campos-despacho').disabled) return;
   const sesion = usuarioActivo;
   const cobro = cotizacionDespacho;
+  let idempotencyKey;
+  try {
+    idempotencyKey = claveIdempotencia(cobro);
+  } catch (error) {
+    const estado = el('resultado-despacho');
+    estado.dataset.aviso = 'true';
+    estado.textContent = error.message;
+    return;
+  }
   guardandoDespacho = true;
   el('buscar-despacho').toggleAttribute('inert', true);
   el('registro').toggleAttribute('inert', true);
@@ -156,13 +213,19 @@ async function registrarDespacho() {
   try {
     const resultado = await api('cargas', {
       method: 'POST',
-      body: JSON.stringify(cobro),
+      body: JSON.stringify({ ...cobro, idempotency_key: idempotencyKey }),
     });
     if (sesion !== usuarioActivo) return;
+    quitarClaveIdempotencia(cobro);
     const estado = el('resultado-despacho');
     estado.dataset.aviso = 'false';
     el('fecha-despacho').value = fechaVisible(resultado.fecha);
-    estado.textContent = `Despacho ${resultado.id} guardado. Total: ${formatoBs.format(resultado.monto_bs)} Bs. Alertas generadas: ${resultado.alertas_generadas ?? 0}.`;
+    const capacidad = resultado.alerta_capacidad
+      ? 'Exceso de capacidad aceptado y marcado para fiscalización.'
+      : resultado.exceso_capacidad
+        ? 'Exceso de capacidad aceptado, pero la regla activa no generó alerta de fiscalización.'
+        : '';
+    estado.textContent = `Despacho ${resultado.id} aceptado y despachado. ${capacidad} Total: ${formatoBs.format(resultado.monto_bs)} Bs. Alertas generadas: ${resultado.alertas_generadas ?? 0}.`;
     el('registro').elements.cantidad.value = '';
     actualizarMonto();
   } catch (error) {
@@ -176,7 +239,7 @@ async function registrarDespacho() {
     }
     const estado = el('resultado-despacho');
     estado.dataset.aviso = 'true';
-    estado.textContent = error.message;
+    estado.textContent = `Intento rechazado: ${error.message}`;
     cotizacionDespacho = null;
     el('registro').querySelector('[type="submit"]').disabled = true;
   } finally {

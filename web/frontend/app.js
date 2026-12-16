@@ -2,11 +2,13 @@ const el = id => document.getElementById(id);
 const formato = new Intl.NumberFormat('es-BO', { maximumFractionDigits: 2 });
 const fechaVisible = fecha => fecha?.replace('T', ' ').slice(0, 16);
 const paginaTamano = 100;
+const intervaloAlertasMs = 5000;
+const intervaloDashboardMs = 60000;
 
 const perfiles = {
   administrador: {
     nombre: 'Administrador',
-    paneles: ['dashboard', 'cargas', 'estaciones', 'vehiculos', 'propietarios', 'alertas',
+    paneles: ['dashboard', 'cargas', 'inventario', 'estaciones', 'vehiculos', 'propietarios', 'alertas',
       'reportes', 'auditoria', 'reglas', 'precios', 'directorio'],
     resumen: 'Supervisa los abastecimientos y el seguimiento de alertas.',
   },
@@ -43,14 +45,16 @@ const tonos = {
   CONFIRMADA: 'confirmed', ATENDIDA: 'confirmed', DESPACHADA: 'confirmed',
   ACTIVO: 'active', INACTIVO: 'inactive', DESCARTADA: 'inactive',
   ACTIVA: 'active', INACTIVA: 'inactive', VIGENTE: 'active', PROGRAMADA: 'pending',
-  VENCIDA: 'inactive', MEDIA: 'medium', ALTA: 'high', CRITICA: 'high',
+  VENCIDA: 'inactive', BAJA: 'active', MEDIA: 'medium', ALTA: 'high', CRITICA: 'high',
 };
 let usuarioActivo, panelActivo, alertaAbierta;
 let consultaCargas = { q: '', campo: 'todos', offset: 0 };
-let listaAlertas = [], offsetAlertas = 0;
+let listaAlertas = [], offsetAlertas = 0, listaNoEvaluables = [], offsetNoEvaluables = 0;
 let offsetDirectorio = 0;
 let consultaUsuarios = {}, consultaAlertas = {};
-let solicitudCargas = 0, solicitudAlertas = 0, solicitudDetalle = 0, solicitudDirectorio = 0;
+let solicitudCargas = 0, solicitudAlertas = 0, solicitudDetalle = 0, solicitudDirectorio = 0,
+  solicitudNoEvaluables = 0;
+let proximoDashboard = 0;
 
 const puedeRevisar = () => ['supervisor', 'administrador'].includes(usuarioActivo?.rol);
 
@@ -261,9 +265,24 @@ async function cargarAlertas(agregar = false, consulta = consultaAlertas, automa
   if (!agregar && !automatico) cerrarDetalle();
   listaAlertas = agregar ? listaAlertas.concat(datos) : datos;
   el('alertas-mas').hidden = datos.length < paginaTamano;
-  tabla('lista-alertas', ['Fecha (Bolivia)', 'ID', 'Tipo', 'Nivel', 'Estado', 'Placa', 'Estación', 'Departamento', 'Municipio', 'Analista', 'Días transcurridos'],
+  tabla('lista-alertas', ['Fecha (Bolivia)', 'ID', 'Tipo', 'Nivel', 'Estado', 'Placa', 'Estación', 'Departamento', 'Municipio', 'Analista', 'Responsable', 'Días transcurridos'],
     listaAlertas.map(a => [fechaVisible(a.fecha), a.id, a.tipo, insignia(a.nivel), insignia(a.estado),
-      a.placa, a.estacion, a.departamento, a.municipio, a.revisor, a.dias]), undefined, i => mostrarDetalle(listaAlertas[i]));
+      a.placa, a.estacion, a.departamento, a.municipio, a.revisor, a.responsable, a.dias]), undefined, i => mostrarDetalle(listaAlertas[i]));
+  if (!automatico || !listaNoEvaluables.length) await cargarNoEvaluables();
+}
+
+async function cargarNoEvaluables(agregar = false) {
+  const solicitud = ++solicitudNoEvaluables;
+  const sesion = usuarioActivo;
+  const offset = agregar ? offsetNoEvaluables : 0;
+  const resultados = await api(`alertas/no-evaluables?offset=${offset}`);
+  if (solicitud !== solicitudNoEvaluables || sesion !== usuarioActivo) return;
+  listaNoEvaluables = agregar ? listaNoEvaluables.concat(resultados) : resultados;
+  offsetNoEvaluables = offset + resultados.length;
+  el('no-evaluables-mas').hidden = resultados.length < paginaTamano;
+  tabla('lista-no-evaluables', ['Fecha (Bolivia)', 'Operación', 'Regla', 'Tipo', 'Placa', 'Estación', 'Motivo'],
+    listaNoEvaluables.map(r => [fechaVisible(r.fecha), r.operacion, r.regla, r.tipo, r.placa, r.estacion, r.motivo]),
+    'No hay reglas no evaluables para mostrar.');
 }
 
 async function mostrarDetalle(alerta) {
@@ -275,6 +294,9 @@ async function mostrarDetalle(alerta) {
   el('error-alerta').textContent = '';
   el('historial').textContent = 'Cargando historial…';
   el('revision').reset();
+  el('asignacion-responsable').hidden = !puedeRevisar();
+  el('responsable-alerta').replaceChildren(new Option('Sin responsable', ''));
+  el('responsable-alerta').value = '';
   const permitidas = transiciones[alerta.estado] ?? [];
   el('revision').hidden = !puedeRevisar() || !permitidas.length;
   el('decision').replaceChildren(...permitidas.map(estado => new Option(etiquetas[estado] ?? estado, estado)));
@@ -282,6 +304,15 @@ async function mostrarDetalle(alerta) {
   el('titulo-alerta').focus();
   const vigente = () => solicitud === solicitudDetalle && sesion === usuarioActivo && el('detalle').open;
   try {
+    if (puedeRevisar()) {
+      const responsables = await api('alertas/responsables');
+      if (!vigente()) return;
+      const select = el('responsable-alerta');
+      select.replaceChildren(new Option('Sin responsable', ''),
+        ...responsables.map(r => new Option(r.username, String(r.id_usuario))));
+      select.value = alerta.id_responsable === null || alerta.id_responsable === undefined
+        ? '' : String(alerta.id_responsable);
+    }
     el('operaciones-alerta').textContent = 'Cargando operaciones…';
     let evidenciaOffset = 0;
     let evidenciaFilas = [];
@@ -310,6 +341,7 @@ async function mostrarDetalle(alerta) {
 }
 
 async function cargarDashboard() {
+  proximoDashboard = Date.now() + intervaloDashboardMs;
   await Promise.all([cargarHistorico(), territorio.cargar(), indicadoresEstaciones.cargar()]);
 }
 
@@ -393,6 +425,7 @@ async function cargarPanel() {
     case 'consulta-vehiculo':
     case 'consulta-propietario': return consultarOperador(panelActivo);
     case 'alertas': return cargarAlertas();
+    case 'inventario': return cargarInventario();
     case 'directorio': return cargarDirectorio();
     default: if (configAdmin[panelActivo]) return cargarAdmin(panelActivo);
   }
@@ -413,6 +446,7 @@ async function iniciar() {
     el('filtros-' + id).reset();
     el('lista-' + id).replaceChildren();
   }
+  reiniciarInventario();
   el('filtros-cargas').reset();
   limpiarDespacho();
   for (const [id, estado] of estadosOperador) {
@@ -503,6 +537,19 @@ submit('revision', async data => {
   cerrarDetalle();
   await ejecutar(() => cargarAlertas());
 });
+submit('asignacion-responsable', async data => {
+  const id = alertaAbierta;
+  const sesion = usuarioActivo;
+  el('error-alerta').textContent = '';
+  const idUsuario = data.get('id_usuario');
+  await api(`alertas/${id}/responsable`, {
+    method: 'PUT', body: JSON.stringify({ id_usuario: idUsuario ? Number(idUsuario) : null }),
+  });
+  if (usuarioActivo !== sesion) return;
+  mensaje('El responsable de revisión se guardó en Oracle.');
+  cerrarDetalle();
+  await cargarAlertas();
+});
 
 el('salir').onclick = () => ejecutar(async () => {
   await api('logout', { method: 'POST' });
@@ -527,6 +574,7 @@ el('limpiar-cargas').onclick = () => ejecutar(async () => {
 el('anterior').onclick = () => ejecutar(() => cargarCargas({ ...consultaCargas, offset: Math.max(0, consultaCargas.offset - paginaTamano) }));
 el('siguiente').onclick = () => ejecutar(() => cargarCargas({ ...consultaCargas, offset: consultaCargas.offset + paginaTamano }));
 el('cerrar-alerta').onclick = cerrarDetalle;
+el('no-evaluables-mas').onclick = () => ejecutar(() => cargarNoEvaluables(true));
 el('detalle').addEventListener('cancel', event => { event.preventDefault(); cerrarDetalle(); });
 el('limpiar-alertas').onclick = () => ejecutar(() => {
   territorio.limpiarFiltroAlertas();
@@ -553,28 +601,25 @@ iniciar().catch(error => {
 
 // Poll only the active alert/dashboard panel; preserve the reviewer modal and filters.
 let actualizandoAutomatico = false;
-let proximoDashboard = 0;
 setInterval(async () => {
   const sesion = usuarioActivo;
   if (!sesion || document.hidden || actualizandoAutomatico ||
       !['supervisor', 'analista', 'administrador'].includes(sesion.rol)) return;
   if (!['alertas', 'dashboard'].includes(panelActivo)) return;
-  if (panelActivo === 'dashboard') {
-    if (Date.now() < proximoDashboard) return;
-    proximoDashboard = Date.now() + 60000;
-  }
+  const panel = panelActivo;
+  if (panel === 'dashboard' && Date.now() < proximoDashboard) return;
   actualizandoAutomatico = true;
   try {
-    if (panelActivo === 'alertas') await cargarAlertas(false, consultaAlertas, true);
+    if (panel === 'alertas') await cargarAlertas(false, consultaAlertas, true);
     else await cargarDashboard();
     if (sesion === usuarioActivo) {
-      const estado = el('actualizacion-alertas');
+      const estado = el(panel === 'dashboard' ? 'actualizacion-dashboard' : 'actualizacion-alertas');
       if (estado) estado.textContent = 'Actualizado: ' + new Date().toLocaleTimeString('es-BO');
     }
   } catch (error) {
     if (sesion === usuarioActivo) {
-      const estado = el('actualizacion-alertas');
+      const estado = el(panel === 'dashboard' ? 'actualizacion-dashboard' : 'actualizacion-alertas');
       if (estado) estado.textContent = 'No se pudo actualizar: ' + error.message;
     }
   } finally { actualizandoAutomatico = false; }
-}, 5000);
+}, intervaloAlertasMs);

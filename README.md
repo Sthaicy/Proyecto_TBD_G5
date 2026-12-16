@@ -5,12 +5,27 @@ FastAPI e interfaz web. Integrantes: Alba Arrosquipa, Sthaicy Bustamante y Rogel
 
 ## Infraestructura e indicadores de estaciones
 
-La instalación `sql/actualizar_infraestructura.sql` agrega vistas y permisos **sin borrar datos**.
+La instalación integrada `sql/actualizar_sistema.sql` actualiza accesos, ventas,
+seguimiento de alertas, indicadores y permisos **sin borrar datos ni cuentas**.
+El seguimiento recalcula la severidad de las alertas calculadas existentes.
+`sql/actualizar_infraestructura.sql` instala solo la parte de indicadores y
+presupone que los objetos del motor y seguimiento ya están actualizados.
 El dashboard incorpora volumen, balance y actividad por día/hora con filtros independientes.
 Los scripts preparan restauración aislada, monitoreo, respaldo programado/copia externa y
 verificación de persistencia. Su ejecución y evidencias de Azure se completan en la VM.
 
-## Ruta única para actualizar Azure
+## Actualizar Azure o reemplazar los datos
+
+Para conservar los datos actuales, detener los backends, crear un respaldo y
+ejecutar como FUEL_APP en FREEPDB1:
+
+```sql
+@/workspace/sql/actualizar_sistema.sql
+```
+
+Después reiniciar el backend y ejecutar `python -m web.run check`.
+No ejecutar `01_schema.sql` sobre el esquema existente. Las migraciones DDL
+confirman cambios en Oracle; si una falla, revisar el error antes de continuar.
 
 El reemplazo se ejecuta mediante `sql/actualizar_base.sql`, previa copia de respaldo.
 El proceso **borra los datos operativos anteriores** y conserva estas cuatro
@@ -34,14 +49,19 @@ normativa oficial ni mediciones reales de consumo.
 
 | Ruta | Responsabilidad |
 |---|---|
-| `sql/01_schema.sql` | Estructura inicial: solo para un esquema vacío. |
-| `sql/02_logica_negocio.sql` | Motor de alertas y procedimiento de estado de cuentas; completa 42 tablas. |
-| `sql/03_permisos_web.sql` | Permisos consolidados de FUEL_WEB. |
+| `sql/01_schema.sql` | Estructura inicial: solo para un esquema vacío; incluye el registro persistente de accesos. |
+| `sql/02_logica_negocio.sql` | Motor de alertas y procedimiento de estado de cuentas; completa 44 tablas. |
+| `sql/03_permisos_web.sql` | Permisos de FUEL_WEB, incluidos registros de recepciones, mediciones y ajustes de inventario. |
+| `sql/06_registro_accesos.sql` | Creación idempotente del registro de accesos en bases existentes. |
+| `sql/07_idempotencia_ventas.sql` | Clave única para evitar abastecimientos duplicados en reintentos. |
+| `sql/08_seguimiento_alertas.sql` | Severidades, resultados no evaluables y asignación de responsables. |
+| `sql/actualizar_sistema.sql` | Actualización integrada de ambas partes sobre la base existente, sin reemplazar datos. |
+| `sql/06_indicadores_estaciones.sql` | Vistas de despachos y movimientos para los indicadores de estaciones. |
 | `sql/actualizar_base.sql` | Entrada única para reemplazar datos en una base existente. |
 | `sql/reemplazar_datos.sql` | Limpieza controlada; forma parte de la entrada única. |
 | `sql/05_verificar_sistema.sql` | Comprobaciones del lote definitivo. |
 | `Datos_Oficiales/00_catalogos.sql` a `05_estadisticas.sql` | Carga ordenada, llamada por `cargar_todo.sql`. |
-| `web/backend`, `web/frontend` | Aplicación. |
+| `web/backend`, `web/frontend` | Aplicación; el módulo de inventario registra y consulta recepciones, mediciones y ajustes (solo Administrador). |
 | `scripts/respaldar_volumen_oracle.sh` | Respaldo frío del volumen antes del reemplazo. |
 | `web/backend/tests` | Pruebas; sus fixtures pequeños son exclusivos de pruebas. |
 | `deploy` | Publicación web con HTTPS en la VM existente. |

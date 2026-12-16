@@ -560,7 +560,7 @@ INSERT INTO alerta (
     1, 1, 2,
     1, NULL,
     TIMESTAMP '2026-11-10 17:01:00',
-    'ALTA',
+    'BAJA',
     'Carga de 55 litros en vehículo con capacidad declarada de 50 litros',
     'PENDIENTE', NULL, 55, 50, 1, TIMESTAMP '2026-11-10 17:00:00', TIMESTAMP '2026-11-10 17:00:00', 'DEMO-CAPACIDAD-TX2', 'SIMULADA'
 );

@@ -23,7 +23,7 @@ BEGIN
  -- DDL implica COMMIT: solo se desactiva el bloqueo de borrado del historial.
  EXECUTE IMMEDIATE 'ALTER TRIGGER trg_hist_alerta_inmutable DISABLE'; v_desactivado:=TRUE;
  EXECUTE IMMEDIATE 'SET CONSTRAINTS ALL DEFERRED';
- borrar('historial_alerta'); borrar('alerta_operacion'); borrar('alerta');
+ borrar('evaluacion_regla'); borrar('historial_alerta'); borrar('alerta_operacion'); borrar('alerta');
  borrar('detalle_transaccion'); borrar('compra_bidon'); borrar('carga_vehicular'); borrar('transaccion');
  borrar('recepcion_combustible'); borrar('ajuste_inventario'); borrar('medicion_tanque');
  borrar('permiso_bidon'); borrar('registro_beneficio'); borrar('registro_ruat'); borrar('huella_digital');

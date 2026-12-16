@@ -27,6 +27,9 @@ const nombresCampos = {
   creador: 'Creada por', regla_anterior: 'Regla anterior', real: 'Cantidad despachada',
   real_comparable: 'Real con referencia', esperado: 'Esperado', sin_referencia: 'Real sin referencia',
   ventanas: 'Ventanas con referencia', q: 'Texto de búsqueda', nota: 'Observación',
+  id_tanque: 'Tanque', fecha_hora: 'Fecha y hora (Bolivia)', diferencia: 'Diferencia de conciliación',
+  saldo_teorico: 'Saldo teórico', ultima_medicion: 'Última medición', documento: 'N.º de documento',
+  motivo: 'Motivo del ajuste', entidad: 'Proveedor', tanque: 'Código de tanque',
 };
 const etiquetaCampo = campo => nombresCampos[campo] ??
   campo.replaceAll('_', ' ').replace(/^./, letra => letra.toUpperCase());
@@ -53,6 +56,14 @@ const rotulosInforme = {
   cilindrada: 'Consumo diario por cilindrada',
   esperado: 'Consumo real frente al esperado por categoría',
 };
+const tiposInventario = {
+  recepciones: 'Recepciones',
+  mediciones: 'Mediciones',
+  ajustes: 'Ajustes',
+};
+const singularInventario = { recepciones: 'recepción', mediciones: 'medición', ajustes: 'ajuste' };
+let opcionesInventario = null;
+let estadoInventario = { tipo: 'recepciones', tanque: '', offset: 0, solicitud: 0 };
 
 const catalogosPorModulo = {
   cargas: ['combustible','categoria','estado'],
@@ -251,6 +262,7 @@ function prepararAdmin() {
   el('campos-cargas').append(...campos('desde hasta combustible categoria estado').map(c => filtroCampo(c, '', 'cargas')));
   el('campos-alertas').append(...campos('q desde hasta tipo nivel departamento municipio placa estacion revisor dias').map(c => filtroCampo(c, '', 'alertas')));
   el('cerrar-fila').onclick = () => el('detalle-fila').close();
+  prepararInventario();
   document.querySelectorAll('[data-informe]').forEach(button => {
     button.onclick = () => ejecutar(() => {
       const form = el('filtros-reportes');
@@ -260,6 +272,207 @@ function prepararAdmin() {
       return mostrarPanel('reportes', true);
     });
   });
+}
+
+function prepararInventario() {
+  const section = document.createElement('section');
+  section.id = 'inventario';
+  section.hidden = true;
+  section.setAttribute('aria-labelledby', 'titulo-inventario');
+  section.innerHTML = `
+    <div class="section-head"><h1 id="titulo-inventario" tabindex="-1">Inventario de tanques</h1></div>
+    <article class="card">
+      <h2>Existencias y conciliación</h2>
+      <p class="muted">El saldo teórico suma stock inicial, recepciones y ajustes, y resta despachos.</p>
+      <div id="inventario-tanques"></div>
+    </article>
+    <article class="card">
+      <h2>Historial de movimientos</h2>
+      <form id="filtros-inventario" class="filter-form">
+        <label>Tipo de movimiento<select name="tipo">
+          <option value="recepciones">Recepciones</option>
+          <option value="mediciones">Mediciones</option>
+          <option value="ajustes">Ajustes</option>
+        </select></label>
+        <label>Tanque<select name="tanque"><option value="">Todos los tanques</option></select></label>
+        <div class="filter-actions"><button class="primary" type="submit">Consultar</button>
+          <button id="actualizar-inventario" type="button">Actualizar</button></div>
+      </form>
+      <div class="filter-actions">
+        <button id="nuevo-movimiento-inventario" type="button">Registrar movimiento</button>
+      </div>
+      <p id="estado-inventario" class="muted" role="status"></p>
+      <div id="lista-inventario-movimientos"></div>
+      <div class="pagination"><button id="inventario-anterior" type="button">Anterior</button>
+        <span id="inventario-pagina" aria-live="polite"></span>
+        <button id="inventario-siguiente" type="button">Siguiente</button></div>
+    </article>`;
+  el('alertas').parentNode.append(section);
+  const form = el('filtros-inventario');
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    estadoInventario.tipo = form.elements.tipo.value;
+    estadoInventario.tanque = form.elements.tanque.value;
+    ejecutar(() => cargarInventario(0));
+  });
+  el('actualizar-inventario').onclick = () => ejecutar(() => cargarInventario(estadoInventario.offset));
+  el('nuevo-movimiento-inventario').onclick = () => ejecutar(() => registrarMovimientoInventario());
+  el('inventario-anterior').onclick = () => ejecutar(() =>
+    cargarInventario(Math.max(0, estadoInventario.offset - paginaTamano)));
+  el('inventario-siguiente').onclick = () => ejecutar(() =>
+    cargarInventario(estadoInventario.offset + paginaTamano));
+}
+
+function reiniciarInventario() {
+  estadoInventario = { tipo: 'recepciones', tanque: '', offset: 0, solicitud: estadoInventario.solicitud + 1 };
+  opcionesInventario = null;
+  if (!el('inventario')) return;
+  el('filtros-inventario').reset();
+  el('inventario-tanques').replaceChildren();
+  el('lista-inventario-movimientos').replaceChildren();
+  el('estado-inventario').textContent = '';
+  el('inventario-pagina').textContent = '';
+  el('inventario-anterior').disabled = true;
+  el('inventario-siguiente').disabled = true;
+}
+
+function cantidadInventario(cantidad, unidad) {
+  return cantidad === null || cantidad === undefined ? '—' : `${formato.format(cantidad)} ${unidad}`;
+}
+
+async function cargarInventario(offset = estadoInventario.offset) {
+  const solicitud = ++estadoInventario.solicitud;
+  const sesion = usuarioActivo;
+  const tipo = el('filtros-inventario').elements.tipo.value;
+  const tanque = el('filtros-inventario').elements.tanque.value;
+  estadoInventario.tipo = tipo;
+  estadoInventario.tanque = tanque;
+  estadoInventario.offset = offset;
+  const vigente = () => solicitud === estadoInventario.solicitud && sesion === usuarioActivo;
+  const estado = el('estado-inventario');
+  estado.dataset.error = 'false';
+  estado.textContent = 'Cargando inventario…';
+  try {
+    const consulta = new URLSearchParams({ offset: String(offset) });
+    if (tanque) consulta.set('id_tanque', tanque);
+    const [opciones, registros] = await Promise.all([
+      api('admin/inventario/opciones'),
+      api(`admin/inventario/${tipo}?${consulta}`),
+    ]);
+    if (!vigente()) return;
+    opcionesInventario = opciones;
+    const selectorTanques = el('filtros-inventario').elements.tanque;
+    const anterior = selectorTanques.value;
+    selectorTanques.replaceChildren(new Option('Todos los tanques', ''),
+      ...opciones.tanques.map(t => new Option(
+        `${t.estacion} · ${t.tanque} · ${t.combustible}`, t.id)));
+    if (opciones.tanques.some(t => String(t.id) === anterior)) selectorTanques.value = anterior;
+    const tanques = opciones.tanques;
+    tabla('inventario-tanques',
+      ['Estación', 'Código ANH', 'Tanque', 'Combustible', 'Saldo teórico', 'Capacidad',
+        'Última medición', 'Diferencia de conciliación'],
+      tanques.map(t => [t.estacion, t.codigo_estacion, t.tanque, t.combustible,
+        cantidadInventario(t.saldo_teorico, t.unidad), cantidadInventario(t.capacidad, t.unidad),
+        fechaVisible(t.fecha_ultima_medicion), cantidadInventario(t.diferencia, t.unidad)]),
+      'No hay tanques registrados.');
+    const columnas = {
+      recepciones: ['id', 'fecha_hora', 'estacion', 'tanque', 'combustible', 'entidad', 'tarifa', 'cantidad', 'unidad', 'documento'],
+      mediciones: ['id', 'fecha_hora', 'estacion', 'tanque', 'combustible', 'cantidad', 'unidad', 'observacion'],
+      ajustes: ['id', 'fecha_hora', 'estacion', 'tanque', 'combustible', 'cantidad', 'unidad', 'motivo', 'actor'],
+    }[tipo];
+    tabla('lista-inventario-movimientos', columnas.map(etiquetaCampo), registros.map(fila => [
+      fila.id, fechaVisible(fila.fecha_hora), fila.estacion, fila.tanque, fila.combustible,
+      ...(tipo === 'recepciones' ? [fila.entidad, fila.tarifa] : []),
+      cantidadInventario(fila.cantidad, fila.unidad),
+      ...(tipo === 'recepciones' ? [fila.unidad, fila.documento]
+        : tipo === 'mediciones' ? [fila.unidad, fila.observacion] : [fila.unidad, fila.motivo, fila.actor]),
+    ]), `No hay ${tiposInventario[tipo].toLowerCase()} registradas para mostrar.`,
+    indice => abrirFicha(`${tiposInventario[tipo]} · ${registros[indice].id}`, registros[indice]));
+    paginacion('inventario-pagina', 'inventario-anterior', 'inventario-siguiente', offset, registros.length);
+    estado.textContent = `${registros.length} ${registros.length === 1 ? 'registro' : 'registros'} en esta página.`;
+  } catch (error) {
+    if (!vigente()) return;
+    estado.dataset.error = 'true';
+    estado.textContent = error.message;
+  }
+}
+
+async function registrarMovimientoInventario() {
+  const tipo = el('filtros-inventario').elements.tipo.value;
+  const sesion = usuarioActivo;
+  const opciones = await api('admin/inventario/opciones');
+  if (sesion !== usuarioActivo) return;
+  opcionesInventario = opciones;
+  const form = document.createElement('form');
+  const grid = document.createElement('div');
+  grid.className = 'fields';
+  const campo = (nombre, etiqueta, tipoCampo, lista = null, { requerido = true, min = null, max = null } = {}) => {
+    const label = document.createElement('label');
+    label.textContent = etiqueta;
+    const input = document.createElement(tipoCampo === 'select' ? 'select' : 'input');
+    input.name = nombre;
+    input.required = requerido;
+    if (input instanceof HTMLInputElement) {
+      input.type = tipoCampo;
+      if (min !== null) input.min = String(min);
+      if (max !== null) {
+        if (tipoCampo === 'text') input.maxLength = max;
+        else input.max = String(max);
+      }
+    }
+    if (lista) input.append(new Option('Selecciona', ''), ...lista.map(item =>
+      new Option(item.nombre, item.id)));
+    if (nombre === 'fecha_hora') input.step = '1';
+    if (nombre === 'cantidad') input.step = '.01';
+    label.append(input);
+    grid.append(label);
+  };
+  const tanques = opciones.tanques.map(t => ({
+    id: t.id,
+    nombre: `${t.estacion} · ${t.tanque} · ${t.combustible} · saldo ${formato.format(t.saldo_teorico)} ${t.unidad}`,
+  }));
+  campo('tanque', 'Tanque', 'select', tanques);
+  if (tipo === 'recepciones') {
+    campo('entidad', 'Proveedor', 'select', opciones.entidades);
+    campo('tarifa', 'Tarifa', 'select', opciones.tarifas);
+    campo('cantidad', 'Cantidad recibida', 'number', null, { min: '.01' });
+    campo('nro_documento', 'N.º de documento', 'text', null, { requerido: false, max: 30 });
+  } else if (tipo === 'mediciones') {
+    campo('cantidad', 'Cantidad medida', 'number', null, { min: 0 });
+    campo('observacion', 'Observación', 'text', null, { requerido: false, max: 250 });
+  } else {
+    campo('cantidad', 'Ajuste (positivo o negativo)', 'number');
+    campo('motivo', 'Motivo', 'text', null, { max: 250 });
+  }
+  campo('fecha_hora', 'Fecha y hora (vacío usa la hora actual)', 'datetime-local', null, { requerido: false });
+  const error = document.createElement('p');
+  error.className = 'error';
+  error.setAttribute('role', 'status');
+  const guardar = document.createElement('button');
+  guardar.type = 'submit';
+  guardar.className = 'primary';
+  guardar.textContent = 'Guardar movimiento';
+  form.append(grid, error, guardar);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (guardar.disabled) return;
+    guardar.disabled = true;
+    error.textContent = '';
+    const body = Object.fromEntries(new FormData(form));
+    if (!body.fecha_hora) delete body.fecha_hora;
+    try {
+      const resultado = await api(`admin/inventario/${tipo}`, { method: 'POST', body: JSON.stringify(body) });
+      if (sesion !== usuarioActivo) return;
+      el('detalle-fila').close();
+      mensaje(resultado.mensaje);
+      await cargarInventario(0);
+    } catch (e) {
+      error.textContent = e.message;
+    } finally {
+      guardar.disabled = false;
+    }
+  };
+  abrirFicha(`Registrar ${singularInventario[tipo]}`, null, [form]);
 }
 
 async function cargarAdmin(id, consulta = estadosAdmin[id].consulta, offset = estadosAdmin[id].offset) {

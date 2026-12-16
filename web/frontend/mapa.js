@@ -163,6 +163,24 @@ const territorio = (() => {
     nodo('titulo-alertas-mapa').textContent = datos.alertas.reduce((s,a) => s+a.total,0) + ' alertas en el período';
     tabla('mapa-desglose', ['Tipo','Regla','Nivel','Estado','Alertas'], datos.alertas.map(a =>
       [a.tipo,a.descripcion || a.regla,insignia(a.nivel),insignia(a.estado),a.total]));
+    tabla('indicador-propietarios', ['Propietario','Vehículos','Volumen acumulado','Unidad','Operaciones'],
+      datos.propietarios.map(p => [p.nombre,p.vehiculos,formato.format(p.volumen),p.unidad,p.operaciones]));
+    renderReglas();
+    tabla('indicador-volumen-estaciones', ['Estación','Combustible','Volumen','Unidad','Operaciones'],
+      datos.volumen_estaciones.map(v => [v.estacion,v.combustible,formato.format(v.volumen),v.unidad,v.operaciones]));
+    tabla('indicador-inventario', ['Estación','Tanque','Combustible','Recibido','Vendido','Saldo estimado','Unidad'],
+      datos.inventario.map(i => [i.estacion,i.tanque,i.combustible,formato.format(i.recibidos),
+        formato.format(i.vendidos),formato.format(i.saldo_estimado),i.unidad]));
+    const diasSemana = ['', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+    tabla('indicador-actividad', ['Día','Hora','Operaciones despachadas'],
+      datos.actividad.map(a => [diasSemana[Number(a.dia_semana)] ?? a.dia_semana,
+        String(a.hora).padStart(2, '0') + ':00',a.operaciones]));
+    tabla('indicador-vehiculos', ['Placa','Categoría','Volumen abastecido','Unidad','Operaciones'],
+      datos.vehiculos.map(v => [v.placa,v.categoria,formato.format(v.volumen),v.unidad,v.operaciones]));
+    tabla('indicador-capacidad-doble', ['Placa','Categoría','Combustible','Capacidad (L)',
+      'Máximo en menos de 24 h (L)','Veces la capacidad','Operaciones excedidas'],
+      datos.capacidad_doble.map(v => [v.placa,v.categoria,v.combustible,formato.format(v.capacidad),
+        formato.format(v.litros_maximos),formato.format(v.factor) + '×',v.operaciones_excedidas]));
     tabla('mapa-bombas', ['Surtidor','Combustible','Estado','Alertas activas'], datos.surtidores.map(b =>
       [b.codigo,b.combustible,insignia(b.estado),b.alertas]), undefined, i => elegirBomba(datos.surtidores[i].id));
     nodo('mapa-recientes').hidden = usuarioActivo.rol === 'analista';
@@ -171,9 +189,20 @@ const territorio = (() => {
     tabla('mapa-cilindradas',['Día','Categoría','Cilindrada (cc)','Real','Unidad'],datos.cilindradas.map(c =>
       [c.dia.slice(0,10),c.categoria,c.cilindrada,formato.format(c.real),c.unidad]));
     tabla('mapa-categorias',['Categoría','Combustible','Unidad','Real comparable','Esperado','Real sin referencia'],
-      datos.categorias.map(c => [c.categoria,c.combustible,c.unidad,c.real_comparable,c.esperado,c.sin_referencia]));
+      datos.categorias.map(c => [c.categoria,c.combustible,c.unidad,
+        formato.format(c.real_comparable ?? 0),formato.format(c.esperado ?? 0),formato.format(c.sin_referencia ?? 0)]));
     nodo('mapa-ver-alertas').hidden = !estacion || usuarioActivo.rol === 'analista';
     nodo('analitica-datos').hidden = false;
+  }
+
+  function renderReglas() {
+    if (!datos) return;
+    const todas = nodo('regla-operaciones-modo').value === 'todas';
+    const titulo = todas ? 'Operaciones principales y vinculadas únicas' : 'Operaciones principales únicas';
+    tabla('indicador-reglas', ['Regla','Alertas','Operaciones principales únicas',
+      'Operaciones vinculadas como evidencia únicas',titulo],
+    datos.reglas.map(r => [r.regla || `Regla ${r.id_regla}`,r.alertas,r.operaciones_principales,
+      r.operaciones_vinculadas,r[todas ? 'operaciones_todas' : 'operaciones_principales']]));
   }
 
   function elegirBomba(id) { bomba = String(id); cargarDetalle(); }
@@ -251,7 +280,10 @@ const territorio = (() => {
     nodo('mapa-estacion').replaceChildren();
     for (const id of ['totales','por-tipo','por-propietario','por-regla','grafica-estados','grafica-tipo',
       'grafica-propietario','grafica-regla','comparativa','serie-tabla','mapa-bomba','mapa-desglose',
+      'indicador-propietarios','indicador-reglas','indicador-volumen-estaciones','indicador-inventario',
+      'indicador-actividad','indicador-vehiculos','indicador-capacidad-doble',
       'mapa-bombas','mapa-operaciones','mapa-cilindradas','mapa-categorias']) nodo(id).replaceChildren();
+    nodo('regla-operaciones-modo').value = 'principal';
     nodo('alcance-mapa').textContent = 'Análisis nacional';
     for (const id of ['ficha-mapa','analitica-aviso','mapa-resumen','mapa-aviso']) nodo(id).textContent = '';
     limpiarFiltroAlertas();
@@ -259,6 +291,7 @@ const territorio = (() => {
   nodo('mapa-buscar').oninput = nodo('mapa-riesgo').onchange = () => { if (puntos) dibujarMapa(); };
   nodo('mapa-estacion').onchange = e => seleccionar(estaciones.find(s => String(s.id) === e.target.value));
   nodo('mapa-bomba').onchange = e => elegirBomba(e.target.value);
+  nodo('regla-operaciones-modo').onchange = renderReglas;
   nodo('mapa-dias').onchange = nodo('mapa-hasta').onchange = nodo('analitica-reintentar').onclick = cargarDetalle;
   nodo('mapa-unidad').onchange = serie;
   nodo('centrar-mapa').onclick = () => mapa?.fitBounds(inicio);
