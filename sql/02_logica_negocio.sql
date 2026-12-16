@@ -341,6 +341,28 @@ END cambiar_estado_usuario_web;
 
 SHOW ERRORS PROCEDURE cambiar_estado_usuario_web
 
+CREATE OR REPLACE PROCEDURE bloquear_stock_surtidor(
+  p_surtidor IN NUMBER,
+  p_estacion OUT NUMBER,
+  p_unidad OUT VARCHAR2,
+  p_stock OUT NUMBER
+) AUTHID DEFINER AS
+  v_tanque NUMBER;
+BEGIN
+  SELECT s.id_estacion,s.id_tanque INTO p_estacion,v_tanque
+  FROM surtidor s JOIN tanque ta ON ta.id_tanque=s.id_tanque
+  WHERE s.id_surtidor=p_surtidor
+  FOR UPDATE OF s.id_surtidor,ta.id_tanque;
+
+  SELECT unidad,saldo_teorico INTO p_unidad,p_stock
+  FROM v_balance_tanque WHERE id_tanque=v_tanque;
+EXCEPTION
+  WHEN NO_DATA_FOUND THEN
+    RAISE_APPLICATION_ERROR(-20240,'Surtidor o balance de stock no encontrado.');
+END bloquear_stock_surtidor;
+/
+SHOW ERRORS PROCEDURE bloquear_stock_surtidor
+
 DECLARE
   v_valido NUMBER;
 BEGIN
@@ -352,6 +374,14 @@ BEGIN
 
   IF v_valido <> 1 THEN
     RAISE_APPLICATION_ERROR(-20216, 'El procedimiento de estado no compilo correctamente.');
+  END IF;
+  SELECT COUNT(*) INTO v_valido
+  FROM user_objects
+  WHERE object_name = 'BLOQUEAR_STOCK_SURTIDOR'
+    AND object_type = 'PROCEDURE'
+    AND status = 'VALID';
+  IF v_valido <> 1 THEN
+    RAISE_APPLICATION_ERROR(-20240, 'El procedimiento de stock no compilo correctamente.');
   END IF;
 END;
 /

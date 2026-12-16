@@ -4,7 +4,7 @@ from typing import Literal
 
 import oracledb
 from fastapi import Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from . import db
 from .admin import fechas, filtros, listar
@@ -33,6 +33,30 @@ class Regla(Vigencia):
     accion: str = Field(min_length=1, max_length=25)
     estado: Literal['ACTIVA', 'INACTIVA']
     versionar: bool = False
+
+
+class InventarioBase(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+
+    tanque: int = Field(gt=0)
+    fecha_hora: datetime | None = None
+
+
+class Recepcion(InventarioBase):
+    entidad: int = Field(gt=0)
+    tarifa: int = Field(gt=0)
+    cantidad: Decimal = Field(gt=0, max_digits=12, decimal_places=2, allow_inf_nan=False)
+    nro_documento: str | None = Field(default=None, max_length=30)
+
+
+class Medicion(InventarioBase):
+    cantidad: Decimal = Field(ge=0, max_digits=12, decimal_places=2, allow_inf_nan=False)
+    observacion: str | None = Field(default=None, max_length=250)
+
+
+class Ajuste(InventarioBase):
+    cantidad: Decimal = Field(max_digits=12, decimal_places=2, allow_inf_nan=False)
+    motivo: str = Field(min_length=1, max_length=250)
 
 
 def validar_intervalo(data):
@@ -104,6 +128,62 @@ def auditar(conn, account, tabla, operacion, registro, nuevo, anterior=None):
         VALUES(:usuario,:tabla,:operacion,:registro,:anterior,:nuevo,LOCALTIMESTAMP)''',
         usuario=account['id'], tabla=tabla, operacion=operacion, registro=str(registro),
         anterior=anterior, nuevo=nuevo)
+
+
+TANQUES_SQL = '''SELECT b.id_tanque id,t.id_estacion,e.nombre estacion,e.codigo_anh codigo_estacion,
+    t.codigo tanque,c.nombre combustible,b.unidad,t.capacidad,b.saldo_teorico,
+    b.ultima_medicion,b.fecha_ultima_medicion,vc.diferencia
+    FROM v_balance_tanque b JOIN tanque t ON t.id_tanque=b.id_tanque
+    JOIN estacion_servicio e ON e.id_estacion=t.id_estacion
+    JOIN combustible c ON c.id_combustible=t.id_combustible
+    LEFT JOIN v_conciliacion_tanque vc ON vc.id_tanque=t.id_tanque'''
+
+INVENTARIO_SQL = {
+    'recepciones': '''SELECT r.id_recepcion id,r.id_tanque,r.fecha_hora,e.nombre estacion,t.codigo tanque,
+        c.nombre combustible,ent.nombre entidad,tt.codigo tarifa,r.cantidad,um.simbolo unidad,r.nro_documento documento
+        FROM recepcion_combustible r JOIN tanque t ON t.id_tanque=r.id_tanque
+        JOIN estacion_servicio e ON e.id_estacion=r.id_estacion
+        JOIN combustible c ON c.id_combustible=r.id_combustible
+        JOIN unidad_medida um ON um.id_unidad=c.id_unidad
+        JOIN entidad ent ON ent.id_entidad=r.id_entidad
+        JOIN tipo_tarifa tt ON tt.id_tipo_tarifa=r.id_tipo_tarifa''',
+    'mediciones': '''SELECT m.id_medicion id,m.id_tanque,m.fecha_hora,e.nombre estacion,t.codigo tanque,
+        c.nombre combustible,m.cantidad,um.simbolo unidad,m.observacion
+        FROM medicion_tanque m JOIN tanque t ON t.id_tanque=m.id_tanque
+        JOIN estacion_servicio e ON e.id_estacion=t.id_estacion
+        JOIN combustible c ON c.id_combustible=t.id_combustible
+        JOIN unidad_medida um ON um.id_unidad=c.id_unidad''',
+    'ajustes': '''SELECT a.id_ajuste id,a.id_tanque,a.fecha_hora,e.nombre estacion,t.codigo tanque,
+        c.nombre combustible,a.cantidad,um.simbolo unidad,a.motivo,u.username actor
+        FROM ajuste_inventario a JOIN tanque t ON t.id_tanque=a.id_tanque
+        JOIN estacion_servicio e ON e.id_estacion=t.id_estacion
+        JOIN combustible c ON c.id_combustible=t.id_combustible
+        JOIN unidad_medida um ON um.id_unidad=c.id_unidad
+        LEFT JOIN usuario_sistema u ON u.id_usuario=a.id_usuario''',
+}
+
+
+def tanque_bloqueado(conn, tanque_id):
+    tanques = db.rows(conn, '''SELECT id_tanque id,id_estacion,id_combustible,capacidad,fecha_inicio
+        FROM tanque WHERE id_tanque=:id FOR UPDATE''', id=tanque_id)
+    if not tanques:
+        raise HTTPException(404, 'Tanque no encontrado.')
+    return tanques[0]
+
+
+def validar_fecha_inventario(fecha, inicio):
+    if fecha is not None and fecha.tzinfo is not None:
+        raise HTTPException(422, 'Usa fecha y hora local de Bolivia.')
+    if fecha is not None and fecha < inicio:
+        raise HTTPException(422, 'La fecha no puede ser anterior al inicio del tanque.')
+
+
+def saldo_tanque(conn, tanque_id):
+    saldos = db.rows(conn, '''SELECT saldo_teorico,unidad FROM v_balance_tanque
+        WHERE id_tanque=:id''', id=tanque_id)
+    if not saldos:
+        raise HTTPException(404, 'No hay un balance disponible para el tanque.')
+    return Decimal(str(saldos[0]['saldo_teorico'])), saldos[0]['unidad']
 
 
 def registrar_rutas(api, admin):
@@ -290,4 +370,114 @@ def registrar_rutas(api, admin):
                     f'{descripcion} · {detalle}' if descripcion else detalle)
             conn.commit()
         return {'mensaje': f'Regla {id_regla} guardada. Validación de vigencia completada.'}
+
+    @api.get('/inventario/opciones')
+    def opciones_inventario(account=Depends(admin)):
+        with db.connection() as conn:
+            return {
+                'tanques': db.rows(conn, TANQUES_SQL + ' ORDER BY e.nombre,t.codigo'),
+                'entidades': db.rows(conn, '''SELECT id_entidad id,nombre FROM entidad
+                    WHERE UPPER(tipo)='PROVEEDOR' ORDER BY nombre'''),
+                'tarifas': db.rows(conn, 'SELECT id_tipo_tarifa id,codigo nombre FROM tipo_tarifa ORDER BY codigo'),
+            }
+
+    @api.get('/inventario/tanques')
+    def listar_tanques(account=Depends(admin)):
+        with db.connection() as conn:
+            return db.rows(conn, TANQUES_SQL + ' ORDER BY e.nombre,t.codigo')
+
+    @api.get('/inventario/{recurso}')
+    def historial_inventario(recurso: Literal['recepciones', 'mediciones', 'ajustes'],
+                             id_tanque: int | None = Query(None, gt=0),
+                             offset: int = Query(0, ge=0), account=Depends(admin)):
+        condicion = ' WHERE id_tanque=:id_tanque' if id_tanque else ''
+        with db.connection() as conn:
+            return db.rows(conn, f'''SELECT * FROM ({INVENTARIO_SQL[recurso]}){condicion}
+                ORDER BY fecha_hora DESC,id DESC OFFSET :offset ROWS FETCH NEXT 100 ROWS ONLY''',
+                **({'id_tanque': id_tanque} if id_tanque else {}), offset=offset)
+
+    @api.post('/inventario/recepciones', status_code=201)
+    def registrar_recepcion(data: Recepcion, account=Depends(admin)):
+        with db.connection() as conn:
+            tanque = tanque_bloqueado(conn, data.tanque)
+            validar_fecha_inventario(data.fecha_hora, tanque['fecha_inicio'])
+            if not db.rows(conn, '''SELECT id_entidad FROM entidad
+                WHERE id_entidad=:id AND UPPER(tipo)='PROVEEDOR' ''', id=data.entidad):
+                raise HTTPException(422, 'El proveedor no está registrado como entidad PROVEEDOR.')
+            if not db.rows(conn, 'SELECT id_tipo_tarifa FROM tipo_tarifa WHERE id_tipo_tarifa=:id',
+                           id=data.tarifa):
+                raise HTTPException(422, 'Tipo de tarifa no encontrado.')
+            saldo, unidad = saldo_tanque(conn, data.tanque)
+            capacidad = Decimal(str(tanque['capacidad']))
+            if saldo + data.cantidad > capacidad:
+                raise HTTPException(409, f'Recepción rechazada: el tanque admite {capacidad - saldo} {unidad} '
+                                         f'y se intentan ingresar {data.cantidad} {unidad}.')
+            fecha_sql = 'LOCALTIMESTAMP' if data.fecha_hora is None else ':fecha'
+            parametros = dict(tanque=data.tanque, entidad=data.entidad, tarifa=data.tarifa,
+                estacion=tanque['id_estacion'], combustible=tanque['id_combustible'],
+                cantidad=data.cantidad, documento=data.nro_documento or None)
+            if data.fecha_hora is not None:
+                parametros['fecha'] = data.fecha_hora
+            nuevo = insertar_id(conn, f'''INSERT INTO recepcion_combustible(id_tanque,id_estacion,id_entidad,
+                    id_combustible,id_tipo_tarifa,cantidad,fecha_hora,nro_documento)
+                VALUES(:tanque,:estacion,:entidad,:combustible,:tarifa,:cantidad,{fecha_sql},:documento)
+                RETURNING id_recepcion INTO :nuevo''', **parametros)
+            auditar(conn, account, 'RECEPCION_COMBUSTIBLE', 'INSERT', nuevo,
+                    f'{data.cantidad} {unidad}; tanque {data.tanque}; documento {data.nro_documento or "sin número"}')
+            conn.commit()
+        return {'id': nuevo, 'mensaje': 'Recepción registrada.'}
+
+    @api.post('/inventario/mediciones', status_code=201)
+    def registrar_medicion(data: Medicion, account=Depends(admin)):
+        with db.connection() as conn:
+            tanque = tanque_bloqueado(conn, data.tanque)
+            validar_fecha_inventario(data.fecha_hora, tanque['fecha_inicio'])
+            if data.cantidad > Decimal(str(tanque['capacidad'])):
+                raise HTTPException(422, 'La medición no puede superar la capacidad del tanque.')
+            fecha_sql = 'LOCALTIMESTAMP' if data.fecha_hora is None else ':fecha'
+            parametros = {'tanque': data.tanque}
+            if data.fecha_hora is not None:
+                parametros['fecha'] = data.fecha_hora
+                if db.rows(conn, '''SELECT id_medicion FROM medicion_tanque
+                        WHERE id_tanque=:tanque AND fecha_hora=:fecha''', **parametros):
+                    raise HTTPException(409, 'Ya existe una medición de ese tanque para esa fecha y hora.')
+            parametros.update(cantidad=data.cantidad, observacion=data.observacion or None)
+            nuevo = insertar_id(conn, f'''INSERT INTO medicion_tanque(id_tanque,fecha_hora,cantidad,observacion)
+                VALUES(:tanque,{fecha_sql},:cantidad,:observacion)
+                RETURNING id_medicion INTO :nuevo''', **parametros)
+            _, unidad = saldo_tanque(conn, data.tanque)
+            auditar(conn, account, 'MEDICION_TANQUE', 'INSERT', nuevo,
+                    f'{data.cantidad} {unidad}; tanque {data.tanque}; {data.observacion or "sin observación"}')
+            conn.commit()
+        return {'id': nuevo, 'mensaje': 'Medición registrada.'}
+
+    @api.post('/inventario/ajustes', status_code=201)
+    def registrar_ajuste(data: Ajuste, account=Depends(admin)):
+        if data.cantidad == 0:
+            raise HTTPException(422, 'El ajuste debe ser distinto de cero.')
+        with db.connection() as conn:
+            tanque = tanque_bloqueado(conn, data.tanque)
+            validar_fecha_inventario(data.fecha_hora, tanque['fecha_inicio'])
+            saldo, unidad = saldo_tanque(conn, data.tanque)
+            nuevo_saldo = saldo + data.cantidad
+            capacidad = Decimal(str(tanque['capacidad']))
+            if nuevo_saldo < 0:
+                raise HTTPException(409, f'Ajuste rechazado: saldo {saldo} {unidad}, '
+                                         f'no se puede descontar {abs(data.cantidad)} {unidad}.')
+            if nuevo_saldo > capacidad:
+                raise HTTPException(409, f'Ajuste rechazado: el saldo resultante {nuevo_saldo} {unidad} '
+                                         f'superaría la capacidad {capacidad} {unidad}.')
+            fecha_sql = 'LOCALTIMESTAMP' if data.fecha_hora is None else ':fecha'
+            parametros = dict(tanque=data.tanque, usuario=account['id'], cantidad=data.cantidad,
+                              motivo=data.motivo)
+            if data.fecha_hora is not None:
+                parametros['fecha'] = data.fecha_hora
+            nuevo = insertar_id(conn, f'''INSERT INTO ajuste_inventario(
+                    id_tanque,id_usuario,fecha_hora,cantidad,motivo)
+                VALUES(:tanque,:usuario,{fecha_sql},:cantidad,:motivo)
+                RETURNING id_ajuste INTO :nuevo''', **parametros)
+            auditar(conn, account, 'AJUSTE_INVENTARIO', 'INSERT', nuevo,
+                    f'{data.cantidad} {unidad}; tanque {data.tanque}; {data.motivo}')
+            conn.commit()
+        return {'id': nuevo, 'mensaje': 'Ajuste de inventario registrado.'}
 

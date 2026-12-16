@@ -29,13 +29,14 @@ normativa oficial ni mediciones reales de consumo.
 |---|---|
 | `sql/01_schema.sql` | Estructura inicial: solo para un esquema vacío; incluye el registro persistente de accesos. |
 | `sql/02_logica_negocio.sql` | Motor de alertas y procedimiento de estado de cuentas; completa 43 tablas. |
-| `sql/03_permisos_web.sql` | Permisos consolidados de FUEL_WEB. |
+| `sql/03_permisos_web.sql` | Permisos de FUEL_WEB, incluidos registros de recepciones, mediciones y ajustes de inventario. |
 | `sql/06_registro_accesos.sql` | Creación idempotente del registro de accesos en bases existentes. |
+| `sql/07_idempotencia_ventas.sql` | Clave única para evitar abastecimientos duplicados en reintentos. |
 | `sql/actualizar_base.sql` | Entrada única para reemplazar datos en una base existente. |
 | `sql/reemplazar_datos.sql` | Limpieza controlada; forma parte de la entrada única. |
 | `sql/05_verificar_sistema.sql` | Comprobaciones del lote definitivo. |
 | `Datos_Oficiales/00_catalogos.sql` a `05_estadisticas.sql` | Carga ordenada, llamada por `cargar_todo.sql`. |
-| `web/backend`, `web/frontend` | Aplicación. |
+| `web/backend`, `web/frontend` | Aplicación; el módulo de inventario registra y consulta recepciones, mediciones y ajustes (solo Administrador). |
 | `scripts/respaldar_volumen_oracle.sh` | Respaldo frío del volumen antes del reemplazo. |
 | `web/backend/tests` | Pruebas; sus fixtures pequeños son exclusivos de pruebas. |
 | `deploy` | Publicación web con HTTPS en la VM existente. |

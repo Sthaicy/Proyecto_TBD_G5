@@ -6,7 +6,7 @@ const paginaTamano = 100;
 const perfiles = {
   administrador: {
     nombre: 'Administrador',
-    paneles: ['dashboard', 'cargas', 'estaciones', 'vehiculos', 'propietarios', 'alertas',
+    paneles: ['dashboard', 'cargas', 'inventario', 'estaciones', 'vehiculos', 'propietarios', 'alertas',
       'reportes', 'auditoria', 'reglas', 'precios', 'directorio'],
     resumen: 'Supervisa los abastecimientos y el seguimiento de alertas.',
   },
@@ -392,6 +392,7 @@ async function cargarPanel() {
     case 'consulta-vehiculo':
     case 'consulta-propietario': return consultarOperador(panelActivo);
     case 'alertas': return cargarAlertas();
+    case 'inventario': return cargarInventario();
     case 'directorio': return cargarDirectorio();
     default: if (configAdmin[panelActivo]) return cargarAdmin(panelActivo);
   }
@@ -411,6 +412,7 @@ async function iniciar() {
     el('filtros-' + id).reset();
     el('lista-' + id).replaceChildren();
   }
+  reiniciarInventario();
   el('filtros-cargas').reset();
   limpiarDespacho();
   for (const [id, estado] of estadosOperador) {

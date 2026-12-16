@@ -347,8 +347,14 @@ CREATE TABLE transaccion (
   fecha_hora TIMESTAMP NOT NULL,
   estado VARCHAR2(10) NOT NULL,
   estado_despacho VARCHAR2(15) DEFAULT 'POR_CONFIRMAR' NOT NULL,
+  idempotency_key VARCHAR2(32),
+  idempotency_fingerprint VARCHAR2(64),
   CONSTRAINT uk_tx_comb UNIQUE (id_transaccion, id_combustible),
   CONSTRAINT uk_tx_tipo UNIQUE (id_transaccion, tipo_transaccion),
+  CONSTRAINT uk_tx_idempotency UNIQUE (idempotency_key),
+  CONSTRAINT ck_tx_idempotency CHECK (
+    (idempotency_key IS NULL AND idempotency_fingerprint IS NULL)
+    OR (idempotency_key IS NOT NULL AND idempotency_fingerprint IS NOT NULL)),
   CONSTRAINT fk_tx_surt_comb FOREIGN KEY (id_surtidor, id_combustible) REFERENCES surtidor(id_surtidor, id_combustible),
   CONSTRAINT ck_tx_tipo CHECK (tipo_transaccion IN ('CARGA_VEHICULAR', 'COMPRA_BIDON')),
   CONSTRAINT ck_tx_subtipo CHECK (

@@ -78,7 +78,7 @@ def test_frontend_revalidates_html_and_updated_scripts(client):
     page = client.get('/')
     assert page.status_code == 200
     assert page.headers['Cache-Control'] == 'no-cache'
-    for asset in ('admin.js?v=5', 'operador.js?v=10', 'app.js?v=8'):
+    for asset in ('admin.js?v=6', 'operador.js?v=11', 'app.js?v=9'):
         assert f'src="{asset}"' in page.text
         script = client.get('/' + asset)
         assert script.status_code == 200
@@ -203,8 +203,10 @@ def test_invalid_amounts(client, cantidad):
 
 
 class Output:
-    def __init__(self, value): self.value = value
-    def getvalue(self): return [self.value]
+    def __init__(self, value):
+        self.value = value
+        self.list_result = True
+    def getvalue(self): return [self.value] if self.list_result else self.value
 
 
 class Cursor:
@@ -213,25 +215,41 @@ class Cursor:
     def __init__(self, conn): self.conn = conn
     def __enter__(self): return self
     def __exit__(self, *args): pass
-    def var(self, kind):
-        value = datetime(2026, 12, 10, 12) if kind == main.oracledb.DB_TYPE_TIMESTAMP else 1000001
+    def var(self, kind, size=None):
+        value = (datetime(2026, 12, 10, 12) if kind == main.oracledb.DB_TYPE_TIMESTAMP
+                 else None if kind == main.oracledb.DB_TYPE_VARCHAR else 1000001)
         return Output(value)
     def execute(self, sql, *args, **kwargs):
         self.conn.sql.append(sql)
         self.conn.calls.append((sql, kwargs))
+        if sql.startswith('INSERT INTO transaccion') and self.conn.insert_error:
+            raise self.conn.insert_error
         if self.conn.fail_detail and sql.startswith('INSERT INTO detalle'):
             raise RuntimeError('detail failure')
     def callproc(self, name, parameters):
         self.conn.procedures.append((name, parameters))
         if self.conn.procedure_error:
             raise self.conn.procedure_error
-    def fetchone(self): return self.conn.value
+        if name == 'bloquear_stock_surtidor':
+            for output, value in zip(parameters[1:], (self.conn.station[0], self.conn.unit, self.conn.stock)):
+                output.value = value
+                output.list_result = False
+    def fetchone(self):
+        if self.conn.calls[-1][0].startswith('SELECT t.id_transaccion,t.fecha_hora'):
+            if self.conn.idempotent_rows:
+                return self.conn.idempotent_rows.pop(0)
+            return None
+        return self.conn.value
 
 
 class Connection:
-    def __init__(self, value=(1,), fail_detail=False, procedure_error=None):
+    def __init__(self, value=(1,), fail_detail=False, procedure_error=None, stock=100, unit='L',
+                 station=(1, 1), idempotent_rows=None, insert_error=None):
         self.value, self.fail_detail = value, fail_detail
         self.procedure_error = procedure_error
+        self.stock, self.unit, self.station = stock, unit, station
+        self.idempotent_rows = list(idempotent_rows or [])
+        self.insert_error = insert_error
         self.procedures = []
         self.sql = []; self.calls = []; self.commits = 0; self.rollbacks = 0
     def cursor(self): return Cursor(self)
@@ -247,6 +265,138 @@ def use_connection(conn):
         except BaseException:
             conn.rollback(); raise
     return patch.object(main.db, 'connection', fake)
+
+
+def tanque_prueba(capacidad=1000, inicio=None):
+    return {'id': 4, 'id_estacion': 14, 'id_combustible': 1, 'capacidad': capacidad,
+            'fecha_inicio': inicio or datetime(2026, 1, 1)}
+
+
+@pytest.mark.parametrize('method,path,payload', [
+    ('get', '/api/admin/inventario/opciones', None),
+    ('get', '/api/admin/inventario/tanques', None),
+    ('get', '/api/admin/inventario/recepciones', None),
+    ('post', '/api/admin/inventario/recepciones', {'tanque': 4, 'entidad': 8, 'tarifa': 2, 'cantidad': '1'}),
+    ('post', '/api/admin/inventario/mediciones', {'tanque': 4, 'cantidad': '1'}),
+    ('post', '/api/admin/inventario/ajustes', {'tanque': 4, 'cantidad': '1', 'motivo': 'Corrección'}),
+])
+def test_inventory_management_is_administrator_only(client, method, path, payload):
+    role('operador')
+    with patch.object(main.db, 'connection') as connection:
+        response = getattr(client, method)(path, headers=HEADERS, json=payload) if payload else getattr(client, method)(path)
+    assert response.status_code == 403
+    connection.assert_not_called()
+
+
+def test_inventory_receipt_is_recorded_with_station_fuel_and_audit(client):
+    role('administrador')
+    conn = Connection()
+    with (
+        use_connection(conn),
+        patch.object(main.db, 'rows', side_effect=[
+            [tanque_prueba()], [{'id': 8}], [{'id': 2}], [{'saldo_teorico': 800, 'unidad': 'L'}],
+        ]),
+    ):
+        response = client.post('/api/admin/inventario/recepciones', headers=HEADERS,
+            json={'tanque': 4, 'entidad': 8, 'tarifa': 2, 'cantidad': '100', 'nro_documento': 'DOC-1'})
+    assert response.status_code == 201
+    assert response.json()['mensaje'] == 'Recepción registrada.'
+    assert conn.commits == 1
+    insercion = next(call for call in conn.calls if call[0].startswith('INSERT INTO recepcion_combustible'))
+    assert insercion[1]['estacion'] == 14 and insercion[1]['combustible'] == 1
+    assert insercion[1]['entidad'] == 8 and insercion[1]['tarifa'] == 2
+    assert any(call[0].startswith('INSERT INTO auditoria') for call in conn.calls)
+
+
+def test_inventory_receipt_rejects_tank_overflow_before_insert(client):
+    role('administrador')
+    conn = Connection()
+    with (
+        use_connection(conn),
+        patch.object(main.db, 'rows', side_effect=[
+            [tanque_prueba(100)], [{'id': 8}], [{'id': 2}], [{'saldo_teorico': 90, 'unidad': 'L'}],
+        ]),
+    ):
+        response = client.post('/api/admin/inventario/recepciones', headers=HEADERS,
+            json={'tanque': 4, 'entidad': 8, 'tarifa': 2, 'cantidad': '20'})
+    assert response.status_code == 409
+    assert 'tanque admite 10 L' in response.json()['detail']
+    assert conn.commits == 0 and not [sql for sql in conn.sql if sql.startswith('INSERT')]
+
+
+def test_inventory_measurement_is_recorded_and_audited(client):
+    role('administrador')
+    conn = Connection()
+    with (
+        use_connection(conn),
+        patch.object(main.db, 'rows', side_effect=[
+            [tanque_prueba()], [{'saldo_teorico': 800, 'unidad': 'L'}],
+        ]),
+    ):
+        response = client.post('/api/admin/inventario/mediciones', headers=HEADERS,
+            json={'tanque': 4, 'cantidad': '785.50', 'observacion': 'Lectura de cierre'})
+    assert response.status_code == 201
+    assert conn.commits == 1
+    assert any(sql.startswith('INSERT INTO medicion_tanque') for sql in conn.sql)
+    assert any(sql.startswith('INSERT INTO auditoria') for sql in conn.sql)
+
+
+def test_inventory_adjustment_records_actor_and_rejects_negative_balance(client):
+    role('administrador')
+    conn = Connection()
+    with (
+        use_connection(conn),
+        patch.object(main.db, 'rows', side_effect=[
+            [tanque_prueba()], [{'saldo_teorico': 20, 'unidad': 'L'}],
+        ]),
+    ):
+        response = client.post('/api/admin/inventario/ajustes', headers=HEADERS,
+            json={'tanque': 4, 'cantidad': '-25', 'motivo': 'Ajuste documentado'})
+    assert response.status_code == 409
+    assert 'no se puede descontar 25 L' in response.json()['detail']
+    assert conn.commits == 0 and not [sql for sql in conn.sql if sql.startswith('INSERT')]
+
+
+def test_inventory_lists_expose_balance_and_filtered_history(client):
+    role('administrador')
+    conn = Connection()
+    tanks = [{'id': 4, 'tanque': 'T-01', 'saldo_teorico': 800}]
+    receipts = [{'id': 10, 'id_tanque': 4, 'fecha_hora': datetime(2026, 12, 1)}]
+    with use_connection(conn), patch.object(main.db, 'rows', side_effect=[tanks, receipts]) as rows:
+        balance = client.get('/api/admin/inventario/tanques')
+        history = client.get('/api/admin/inventario/recepciones?id_tanque=4&offset=100')
+    assert balance.status_code == 200 and balance.json() == tanks
+    assert history.status_code == 200
+    assert history.json() == [{'id': 10, 'id_tanque': 4, 'fecha_hora': '2026-12-01T00:00:00'}]
+    assert 'WHERE id_tanque=:id_tanque' in rows.call_args_list[1].args[1]
+    assert rows.call_args_list[1].kwargs == {'id_tanque': 4, 'offset': 100}
+
+
+@pytest.mark.parametrize('recurso,tabla', [
+    ('recepciones', 'FROM recepcion_combustible r'),
+    ('mediciones', 'FROM medicion_tanque m'),
+    ('ajustes', 'FROM ajuste_inventario a'),
+])
+def test_inventory_history_reads_each_record_type(client, recurso, tabla):
+    role('administrador')
+    with use_connection(Connection()), patch.object(main.db, 'rows', return_value=[{'id': 5}]) as rows:
+        response = client.get(f'/api/admin/inventario/{recurso}')
+    assert response.status_code == 200 and response.json() == [{'id': 5}]
+    assert tabla in rows.call_args.args[1]
+
+
+def test_inventory_adjustment_records_authenticated_user(client):
+    role('administrador')
+    conn = Connection()
+    with use_connection(conn), patch.object(main.db, 'rows', side_effect=[
+        [tanque_prueba()], [{'saldo_teorico': 20, 'unidad': 'L'}],
+    ]):
+        response = client.post('/api/admin/inventario/ajustes', headers=HEADERS,
+            json={'tanque': 4, 'cantidad': '5', 'motivo': 'Ajuste documentado'})
+    assert response.status_code == 201
+    insercion = next(call for call in conn.calls if call[0].startswith('INSERT INTO ajuste_inventario'))
+    assert insercion[1]['usuario'] == 7 and insercion[1]['cantidad'] == 5
+    assert conn.commits == 1
 
 
 @pytest.mark.parametrize('name, status', [(None, 401), ('analista', 403), ('operador', 403), ('supervisor', 403)])
@@ -380,7 +530,8 @@ def test_registration_is_single_transaction(client):
         patch.object(main, 'evaluar', return_value=0),
     ):
         response = client.post('/api/cargas', headers=HEADERS,
-            json={'vehiculo': 1, 'surtidor': 1, 'cantidad': '12.50', 'cotizacion': 'a' * 64})
+            json={'vehiculo': 1, 'surtidor': 1, 'cantidad': '12.50', 'cotizacion': 'a' * 64,
+                  'idempotency_key': 'a' * 32})
     assert response.status_code == 201
     assert response.json()['id'] == 1000001
     assert response.json()['fecha'] == '2026-12-10T12:00:00'
@@ -392,6 +543,84 @@ def test_registration_is_single_transaction(client):
     assert 'LOCALTIMESTAMP' in inserts[0]
     transaction_call = next(call for call in conn.calls if call[0].startswith('INSERT INTO transaccion'))
     assert transaction_call[1]['usuario'] == 7
+    assert transaction_call[1]['idempotency_key'] == 'a' * 32
+    assert transaction_call[1]['fingerprint'] == main.huella_idempotencia(
+        main.Carga(vehiculo=1, surtidor=1, cantidad='12.50'), 7)
+    assert conn.procedures[0][0] == 'bloquear_stock_surtidor'
+
+
+def test_registration_requires_idempotency_key(client):
+    role('operador')
+    with patch.object(main.db, 'connection') as connection:
+        response = client.post('/api/cargas', headers=HEADERS,
+            json={'vehiculo': 1, 'surtidor': 1, 'cantidad': '12.50'})
+    assert response.status_code == 422
+    connection.assert_not_called()
+
+
+def venta_guardada(fingerprint):
+    return (77, datetime(2026, 12, 10, 12), fingerprint, 46.75, 12.5, 45, 'L', 1, 0, 'DESPACHADA')
+
+
+def test_repeated_idempotency_key_returns_saved_sale_without_new_dispatch(client):
+    role('operador')
+    datos = {'vehiculo': 1, 'surtidor': 1, 'cantidad': '12.50', 'cotizacion': 'b' * 64,
+             'idempotency_key': 'a' * 32}
+    fingerprint = main.huella_idempotencia(main.Carga(**datos), 7)
+    conn = Connection(idempotent_rows=[venta_guardada(fingerprint)])
+    with use_connection(conn):
+        response = client.post('/api/cargas', headers=HEADERS, json=datos)
+    assert response.status_code == 201
+    assert response.json()['id'] == 77
+    assert response.json()['monto_bs'] == 46.75
+    assert response.json()['alertas_generadas'] == 1
+    assert conn.commits == 0 and not conn.procedures
+    assert not [sql for sql in conn.sql if sql.startswith('INSERT')]
+
+
+def test_reusing_idempotency_key_for_different_sale_returns_conflict(client):
+    role('operador')
+    original = main.Carga(vehiculo=1, surtidor=1, cantidad='12.50', idempotency_key='a' * 32)
+    fingerprint = main.huella_idempotencia(original, 7)
+    conn = Connection(idempotent_rows=[venta_guardada(fingerprint)])
+    with use_connection(conn):
+        response = client.post('/api/cargas', headers=HEADERS,
+            json={'vehiculo': 1, 'surtidor': 1, 'cantidad': '13.00', 'idempotency_key': 'a' * 32})
+    assert response.status_code == 409
+    assert 'ya se usó para otra operación' in response.json()['detail']
+    assert not conn.procedures
+
+
+def test_concurrent_duplicate_insert_returns_committed_sale(client):
+    role('operador')
+    datos = {'vehiculo': 1, 'surtidor': 1, 'cantidad': '12.50', 'cotizacion': 'a' * 64,
+             'idempotency_key': 'a' * 32}
+    fingerprint = main.huella_idempotencia(main.Carga(**datos), 7)
+    oracle_duplicate = main.oracledb.IntegrityError(SimpleNamespace(code=1))
+    conn = Connection(idempotent_rows=[None, None, venta_guardada(fingerprint)],
+                      insert_error=oracle_duplicate)
+    with (
+        use_connection(conn),
+        patch.object(main, 'cotizar', return_value=cobro_prueba()),
+        patch.object(main, 'evaluar', return_value=0),
+    ):
+        response = client.post('/api/cargas', headers=HEADERS, json=datos)
+    assert response.status_code == 201
+    assert response.json()['id'] == 77
+    assert not [sql for sql in conn.sql if sql.startswith('INSERT INTO carga_vehicular')]
+
+
+def test_insufficient_tank_stock_rejects_dispatch_before_writing(client):
+    role('operador')
+    conn = Connection(stock=5)
+    with use_connection(conn), patch.object(main, 'cotizar') as cotizar:
+        response = client.post('/api/cargas', headers=HEADERS,
+            json={'vehiculo': 1, 'surtidor': 1, 'cantidad': '5.01', 'idempotency_key': 'a' * 32})
+    assert response.status_code == 409
+    assert response.json()['detail'] == 'Stock insuficiente: disponibles 5 L; solicitados 5.01 L.'
+    assert conn.commits == 0 and conn.rollbacks == 1
+    assert not [sql for sql in conn.sql if sql.startswith('INSERT')]
+    cotizar.assert_not_called()
 
 
 def test_dispatch_over_capacity_can_be_quoted_and_saved(client):
@@ -406,7 +635,7 @@ def test_dispatch_over_capacity_can_be_quoted_and_saved(client):
         assert cotizacion.status_code == 200
         assert float(cotizacion.json()['total_bs']) == 100.05
         response = client.post('/api/cargas', headers=HEADERS,
-            json={**datos, 'cotizacion': cotizacion.json()['cotizacion']})
+            json={**datos, 'cotizacion': cotizacion.json()['cotizacion'], 'idempotency_key': 'a' * 32})
     assert response.status_code == 201
     assert response.json()['alertas_generadas'] == 1
     assert response.json()['aceptado'] is True
@@ -420,7 +649,8 @@ def test_dispatch_alert_is_committed_with_sale(client):
     role('operador'); conn = Connection()
     with use_connection(conn), patch.object(main, 'cotizar', return_value=cobro_prueba()), patch.object(main, 'evaluar', return_value=1):
         response = client.post('/api/cargas', headers=HEADERS,
-            json={'vehiculo': 1, 'surtidor': 1, 'cantidad': '12.50', 'cotizacion': 'a' * 64})
+            json={'vehiculo': 1, 'surtidor': 1, 'cantidad': '12.50', 'cotizacion': 'a' * 64,
+                  'idempotency_key': 'a' * 32})
     assert response.status_code == 201
     assert response.json()['alertas_generadas'] == 1
     assert conn.commits == 1
@@ -500,7 +730,8 @@ def test_failed_rule_evaluation_rolls_back_dispatch():
         patch.object(main, 'evaluar', side_effect=RuntimeError),
     ):
         with pytest.raises(RuntimeError):
-            main.registrar(main.Carga(vehiculo=1, surtidor=1, cantidad='12.50', cotizacion='a' * 64),
+            main.registrar(main.Carga(vehiculo=1, surtidor=1, cantidad='12.50', cotizacion='a' * 64,
+                                     idempotency_key='a' * 32),
                            {'id': 7, 'rol': 'operador', 'estacion': 1})
     assert conn.commits == 0 and conn.rollbacks == 1
 
@@ -509,7 +740,8 @@ def test_partial_load_is_not_committed():
     conn = Connection(fail_detail=True)
     with use_connection(conn), patch.object(main, 'cotizar', return_value=cobro_prueba()):
         with pytest.raises(RuntimeError):
-            main.registrar(main.Carga(vehiculo=1, surtidor=1, cantidad='12.50', cotizacion='a' * 64),
+            main.registrar(main.Carga(vehiculo=1, surtidor=1, cantidad='12.50', cotizacion='a' * 64,
+                                     idempotency_key='a' * 32),
                 {'id': 7, 'rol': 'operador', 'estacion': 1})
     assert conn.commits == 0 and conn.rollbacks == 1
 
@@ -538,14 +770,16 @@ def test_dispatch_splits_tariffs_and_revalidates_quote(client):
         patch.object(main.db, 'rows', side_effect=filas),
         patch.object(main, 'evaluar', return_value=0),
     ):
-        respuesta = client.post('/api/cargas', headers=HEADERS, json={**datos, 'cotizacion': cotizacion['cotizacion']})
+        respuesta = client.post('/api/cargas', headers=HEADERS, json={**datos, 'cotizacion': cotizacion['cotizacion'],
+            'idempotency_key': 'a' * 32})
     assert respuesta.status_code == 201 and respuesta.json()['monto_bs'] == 56.2
     assert len([sql for sql in conn.sql if sql.startswith('INSERT INTO detalle_transaccion')]) == 2
     assert conn.commits == 1
 
     filas[2] = [{'cantidad': 36}]
     with use_connection(conn), patch.object(main.db, 'rows', side_effect=filas):
-        respuesta = client.post('/api/cargas', headers=HEADERS, json={**datos, 'cotizacion': cotizacion['cotizacion']})
+        respuesta = client.post('/api/cargas', headers=HEADERS, json={**datos, 'cotizacion': cotizacion['cotizacion'],
+            'idempotency_key': 'b' * 32})
     assert respuesta.status_code == 409
     assert conn.commits == 1
 
@@ -554,7 +788,7 @@ def test_other_station_denied(client):
     role('operador', station=2); conn = Connection(value=(1,))
     with use_connection(conn):
         response = client.post('/api/cargas', headers=HEADERS,
-            json={'vehiculo': 1, 'surtidor': 1, 'precio': 1, 'cantidad': 10})
+            json={'vehiculo': 1, 'surtidor': 1, 'precio': 1, 'cantidad': 10, 'idempotency_key': 'a' * 32})
     assert response.status_code == 403 and conn.commits == 0
 
 

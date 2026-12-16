@@ -6,6 +6,49 @@ let vehiculoDespacho, ofertasDespacho = [], sugerenciaTimer, solicitudDespacho =
 let guardandoDespacho = false;
 let solicitudAlta = 0;
 let solicitudCotizacion = 0, timerCotizacion, cotizacionDespacho;
+const pendientesDespachoStorage = 'fuel-pending-dispatches-v1';
+
+function huellaDespacho(cobro) {
+  return `${usuarioActivo.id}:${cobro.vehiculo}:${cobro.surtidor}:${Number(cobro.cantidad).toFixed(2)}`;
+}
+
+function leerPendientesDespacho() {
+  const pendientes = JSON.parse(localStorage.getItem(pendientesDespachoStorage) || '{}');
+  if (!pendientes || typeof pendientes !== 'object' || Array.isArray(pendientes)) {
+    throw new Error('El registro de reintentos está dañado; no se enviará el despacho.');
+  }
+  return pendientes;
+}
+
+function claveIdempotencia(cobro) {
+  try {
+    const pendientes = leerPendientesDespacho();
+    const huella = huellaDespacho(cobro);
+    if (pendientes[huella] !== undefined) {
+      if (typeof pendientes[huella] !== 'string' || !/^[a-f0-9]{32}$/.test(pendientes[huella])) {
+        throw new Error('La clave guardada para reintentar no es válida.');
+      }
+      return pendientes[huella];
+    }
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    const clave = [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
+    pendientes[huella] = clave;
+    localStorage.setItem(pendientesDespachoStorage, JSON.stringify(pendientes));
+    return clave;
+  } catch {
+    throw new Error('No se pudo guardar una clave segura para reintentar sin duplicar la venta.');
+  }
+}
+
+function quitarClaveIdempotencia(cobro) {
+  const pendientes = leerPendientesDespacho();
+  delete pendientes[huellaDespacho(cobro)];
+  if (Object.keys(pendientes).length) {
+    localStorage.setItem(pendientesDespachoStorage, JSON.stringify(pendientes));
+  } else {
+    localStorage.removeItem(pendientesDespachoStorage);
+  }
+}
 
 function placaNormalizada(placa) {
   return placa.trim().toUpperCase().replace(/[ -]/g, '');
@@ -154,6 +197,15 @@ async function registrarDespacho() {
   if (guardandoDespacho || !cotizacionDespacho || el('campos-despacho').disabled) return;
   const sesion = usuarioActivo;
   const cobro = cotizacionDespacho;
+  let idempotencyKey;
+  try {
+    idempotencyKey = claveIdempotencia(cobro);
+  } catch (error) {
+    const estado = el('resultado-despacho');
+    estado.dataset.aviso = 'true';
+    estado.textContent = error.message;
+    return;
+  }
   guardandoDespacho = true;
   el('buscar-despacho').toggleAttribute('inert', true);
   el('registro').toggleAttribute('inert', true);
@@ -161,9 +213,10 @@ async function registrarDespacho() {
   try {
     const resultado = await api('cargas', {
       method: 'POST',
-      body: JSON.stringify(cobro),
+      body: JSON.stringify({ ...cobro, idempotency_key: idempotencyKey }),
     });
     if (sesion !== usuarioActivo) return;
+    quitarClaveIdempotencia(cobro);
     const estado = el('resultado-despacho');
     estado.dataset.aviso = 'false';
     el('fecha-despacho').value = fechaVisible(resultado.fecha);

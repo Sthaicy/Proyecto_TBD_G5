@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 import secrets
@@ -91,6 +92,7 @@ class Carga(BaseModel):
     surtidor: int = Field(gt=0)
     precio: int | None = Field(default=None, gt=0)
     cotizacion: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
+    idempotency_key: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
     cantidad: Decimal = Field(gt=0, le=Decimal('99999999.99'), max_digits=10, decimal_places=2)
 
 
@@ -106,6 +108,43 @@ class EstadoUsuario(BaseModel):
 USER_SQL = '''SELECT u.id_usuario id, u.username usuario, u.id_estacion estacion,
     r.nombre rol_bd FROM usuario_sistema u JOIN rol r ON r.id_rol=u.id_rol
     WHERE u.id_usuario=:id AND u.estado='ACTIVO' '''
+
+IDEMPOTENT_SALE_SQL = '''SELECT t.id_transaccion,t.fecha_hora,t.idempotency_fingerprint,
+    (SELECT SUM(d.monto_bs) FROM detalle_transaccion d WHERE d.id_transaccion=t.id_transaccion),
+    (SELECT SUM(d.cantidad) FROM detalle_transaccion d WHERE d.id_transaccion=t.id_transaccion),
+    cv.capacidad_aplicada_lt,um.simbolo,
+    (SELECT COUNT(*) FROM alerta a WHERE a.id_transaccion=t.id_transaccion),
+    (SELECT COUNT(*) FROM alerta a JOIN regla r ON r.id_regla=a.id_regla
+        JOIN tipo_regla tr ON tr.id_tipo_regla=r.id_tipo_regla
+        WHERE a.id_transaccion=t.id_transaccion AND tr.codigo='CAPACIDAD_TANQUE'),
+    t.estado_despacho
+    FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
+    LEFT JOIN unidad_medida um ON um.id_unidad=cv.id_unidad_capacidad
+    WHERE t.idempotency_key=:key'''
+
+
+def huella_idempotencia(data, user_id):
+    cantidad = format(data.cantidad.quantize(Decimal('0.01')), '.2f')
+    contenido = f'{user_id}|{data.vehiculo}|{data.surtidor}|{cantidad}'
+    return hashlib.sha256(contenido.encode()).hexdigest()
+
+
+def resultado_venta_existente(cursor, key, fingerprint):
+    cursor.execute(IDEMPOTENT_SALE_SQL, key=key)
+    row = cursor.fetchone()
+    if not row:
+        return None
+    if row[2] != fingerprint:
+        raise HTTPException(409, 'La clave de idempotencia ya se usó para otra operación.')
+    capacidad = Decimal(str(row[5])) if row[5] is not None else None
+    cantidad = Decimal(str(row[4])) if row[4] is not None else Decimal(0)
+    exceso_capacidad = row[6] == 'L' and capacidad is not None and cantidad > capacidad
+    return {
+        'id': int(row[0]), 'monto_bs': row[3], 'fecha': row[1],
+        'alertas_generadas': int(row[7]), 'aceptado': row[9] == 'DESPACHADA',
+        'estado_despacho': row[9], 'exceso_capacidad': exceso_capacidad,
+        'alerta_capacidad': bool(row[8]),
+    }
 
 
 def user(request: Request):
@@ -438,6 +477,9 @@ def registrar(data: Carga, account=Depends(user)):
     usuario_id = account.get('id')
     if not isinstance(usuario_id, int):
         raise HTTPException(401, 'No se pudo identificar al operador autenticado.')
+    if not data.idempotency_key:
+        raise HTTPException(422, 'Falta la clave de idempotencia del abastecimiento.')
+    fingerprint = huella_idempotencia(data, usuario_id)
     with db.connection() as conn:
         # The database validates the pump/fuel context again when inserting.
         with conn.cursor() as cur:
@@ -445,9 +487,30 @@ def registrar(data: Carga, account=Depends(user)):
             station = cur.fetchone()
             if not station or account['estacion'] is None or station[0] != account['estacion']:
                 raise HTTPException(403, 'Surtidor no autorizado para tu estación.')
+            existente = resultado_venta_existente(cur, data.idempotency_key, fingerprint)
+            if existente:
+                return existente
             cur.execute('SELECT id_vehiculo FROM vehiculo WHERE id_vehiculo=:id FOR UPDATE', id=data.vehiculo)
             if not cur.fetchone():
                 raise HTTPException(404, 'Vehículo no encontrado.')
+            estacion_stock = cur.var(oracledb.NUMBER)
+            unidad_stock = cur.var(oracledb.DB_TYPE_VARCHAR, size=10)
+            disponible_stock = cur.var(oracledb.NUMBER)
+            cur.callproc('bloquear_stock_surtidor', [
+                data.surtidor, estacion_stock, unidad_stock, disponible_stock,
+            ])
+            if estacion_stock.getvalue() != account['estacion']:
+                raise HTTPException(403, 'El surtidor cambió de estación y ya no está autorizado.')
+            existente = resultado_venta_existente(cur, data.idempotency_key, fingerprint)
+            if existente:
+                return existente
+            stock = Decimal(str(disponible_stock.getvalue()))
+            if data.cantidad > stock:
+                raise HTTPException(
+                    409,
+                    f'Stock insuficiente: disponibles {stock} {unidad_stock.getvalue()}; '
+                    f'solicitados {data.cantidad} {unidad_stock.getvalue()}.',
+                )
             ctx, resultado = cotizar(conn, data, account['estacion'])
             if data.cotizacion != resultado['cotizacion']:
                 raise HTTPException(409, 'El cobro requiere una cotización vigente. Vuelve a calcular antes de confirmar.')
@@ -458,10 +521,22 @@ def registrar(data: Carga, account=Depends(user)):
             )
             out = cur.var(oracledb.NUMBER)
             fecha = cur.var(oracledb.DB_TYPE_TIMESTAMP)
-            cur.execute('''INSERT INTO transaccion(id_surtidor,id_persona,id_usuario,tipo_transaccion,fecha_hora,estado,estado_despacho)
-                VALUES(:surtidor,:persona,:usuario,'CARGA_VEHICULAR',LOCALTIMESTAMP,'APROBADA','DESPACHADA')
-                RETURNING id_transaccion,fecha_hora INTO :nuevo,:fecha''',
-                surtidor=data.surtidor, persona=ctx['persona'], usuario=usuario_id, nuevo=out, fecha=fecha)
+            try:
+                cur.execute('''INSERT INTO transaccion(id_surtidor,id_persona,id_usuario,tipo_transaccion,
+                    fecha_hora,estado,estado_despacho,idempotency_key,idempotency_fingerprint)
+                    VALUES(:surtidor,:persona,:usuario,'CARGA_VEHICULAR',LOCALTIMESTAMP,'APROBADA','DESPACHADA',
+                    :idempotency_key,:fingerprint)
+                    RETURNING id_transaccion,fecha_hora INTO :nuevo,:fecha''',
+                    surtidor=data.surtidor, persona=ctx['persona'], usuario=usuario_id,
+                    idempotency_key=data.idempotency_key, fingerprint=fingerprint,
+                    nuevo=out, fecha=fecha)
+            except oracledb.IntegrityError as exc:
+                if not exc.args or getattr(exc.args[0], 'code', None) != 1:
+                    raise
+                existente = resultado_venta_existente(cur, data.idempotency_key, fingerprint)
+                if not existente:
+                    raise
+                return existente
             tx = int(out.getvalue()[0])
             fecha_registrada = fecha.getvalue()[0]
             beneficio = ctx['beneficio'] if any(t['codigo']=='SUBVENCIONADO' for t in resultado['tramos']) else None
