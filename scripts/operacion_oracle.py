@@ -81,11 +81,16 @@ def digest(path):
 
 
 def sql(contenedor, cuerpo):
-    fuente = '''SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767 TRIMSPOOL ON
-SET SERVEROUTPUT ON SIZE UNLIMITED
+    fuente = '''SET HEADING OFF
+SET FEEDBACK OFF
+SET PAGESIZE 0
+SET LINESIZE 32767
+SET TRIMSPOOL ON
 WHENEVER OSERROR EXIT FAILURE
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 ALTER SESSION SET CONTAINER=FREEPDB1;
+SET SERVEROUTPUT OFF
+SET SERVEROUTPUT ON SIZE UNLIMITED
 ''' + cuerpo + '\nEXIT SUCCESS\n'
     return ejecutar(['docker','exec','-i',contenedor,'sqlplus','-L','-s','/','as','sysdba'], fuente, timeout=45)
 
@@ -134,8 +139,10 @@ SELECT 'TX|'||t.id_transaccion||'|'||TO_CHAR(t.fecha_hora,'YYYY-MM-DD HH24:MI:SS
             datos[campos[0].lower()] = int(campos[1])
         elif campos[0] == 'PDB':
             datos['pdb'] = campos[1]
-    if not datos['tablas'] or datos.get('pdb') != 'READ WRITE':
-        raise RuntimeError('FREEPDB1/FUEL_APP no están disponibles.')
+    if datos.get('pdb') != 'READ WRITE':
+        raise RuntimeError('FREEPDB1 no está disponible en modo READ WRITE.')
+    if not datos['tablas']:
+        raise RuntimeError('No se recibieron conteos de FUEL_APP. Revisar tablas y DBMS_OUTPUT en FREEPDB1.')
     if datos.get('invalidos') != 0 or datos.get('restricciones') != 0:
         raise RuntimeError('Hay objetos inválidos o restricciones sin validar.')
     return datos
@@ -203,9 +210,11 @@ def restaurar(archivo, salida, espera):
     sufijo = uuid.uuid4().hex[:12]
     volumen = 'fuel-restauracion-' + sufijo
     contenedor = volumen
+    red = 'fuel-restauracion-red-' + sufijo
+    red_creada = False
     creado = False
     informe = dict(archivo=archivo.name, sha256=datos['sha256'], imagen=datos['imagen'],
-                   volumen_prueba=volumen, contenedor_prueba=contenedor, resultado='ERROR')
+                   volumen_prueba=volumen, contenedor_prueba=contenedor, red_prueba=red, resultado='ERROR')
     try:
         # Nombre aleatorio; Docker volume create es idempotente, se comprueba antes.
         existente = subprocess.run(['docker','volume','inspect',volumen],capture_output=True).returncode == 0
@@ -217,13 +226,18 @@ def restaurar(archivo, salida, espera):
             '--mount',f'type=bind,source={archivo.parent},target=/backup,readonly',
             '-e',f'TBD_BACKUP_FILE={archivo.name}',datos['imagen'],'-c',
             'set -eu; tar -xpf "/backup/$TBD_BACKUP_FILE" -C /opt/oracle/oradata')
-        # La base ya inicializada conserva sus claves; solo se proporciona un valor de arranque.
+        # Oracle requiere una IP no loopback para iniciar. La red interna no
+        # tiene salida externa y no se publican puertos del contenedor de prueba.
+        docker('network','create','--internal','--driver','bridge',
+               '--label','fuel.proposito=prueba-restauracion',red)
+        red_creada = True
+        # La imagen puede restablecer claves administrativas únicamente en la copia.
         hostname = datos.get('hostname') or contenedor
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,252}', hostname):
             raise RuntimeError('Hostname no válido en el manifiesto.')
         entorno = dict(os.environ, ORACLE_PWD='Restore'+secrets.token_hex(20))
-        ejecutar(['docker','run','-d','--pull','never','--network','none','--shm-size','1g',
-            '--name',contenedor,'--hostname',hostname,'--add-host',hostname+':127.0.0.1',
+        ejecutar(['docker','run','-d','--pull','never','--network',red,'--shm-size','1g',
+            '--name',contenedor,'--hostname',hostname,
             '--label','fuel.proposito=prueba-restauracion',
             '--mount',f'type=volume,source={volumen},target=/opt/oracle/oradata',
             '-e','ORACLE_PWD',datos['imagen']],env=entorno)
@@ -248,6 +262,13 @@ def restaurar(archivo, salida, espera):
                 error_detencion = exc
                 informe['error_detencion'] = str(exc)
                 informe['resultado'] = 'ERROR'
+        if red_creada and error_detencion is None:
+            try:
+                if creado:
+                    docker('network','disconnect',red,contenedor)
+                docker('network','rm',red)
+            except RuntimeError as exc:
+                informe['error_limpieza_red'] = str(exc)
         informe['fecha_utc'] = datetime.now(timezone.utc).isoformat()
         guardar_json(salida, informe)
         print(f'Evidencia: {salida}. Se conserva el volumen de prueba: {volumen}', flush=True)
