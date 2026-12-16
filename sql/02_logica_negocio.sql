@@ -97,6 +97,7 @@ AUTHID DEFINER AS
  v_unidad_eval NUMBER; v_unidad_conteo NUMBER; v_unidad_min NUMBER; v_detalle VARCHAR2(400);
  v_anterior NUMBER; v_anterior_fecha TIMESTAMP; v_origen NUMBER; v_viaje NUMBER;
  v_esperado NUMBER; v_minutos NUMBER; v_num NUMBER; v_dummy NUMBER;
+ v_motivo VARCHAR2(1000); v_nivel VARCHAR2(10); v_ratio NUMBER; v_no_aplica BOOLEAN;
 BEGIN
  p_generadas:=0;
  SELECT cv.id_vehiculo,t.id_persona,t.fecha_hora,t.id_combustible,cv.capacidad_aplicada_lt,
@@ -133,32 +134,49 @@ BEGIN
   validar_parametros_alerta(r.id_tipo_regla,r.id_tipo_periodo,r.valor_limite,r.tipo_limite,r.accion);
   v_inicio:=v_fecha-NUMTODSINTERVAL(NVL(r.dias,0),'DAY');
   v_observado:=NULL; v_umbral:=r.valor_limite; v_unidad_eval:=v_unidad;
-  v_ref:=NULL; v_anterior:=NULL;
+  v_ref:=NULL; v_anterior:=NULL; v_motivo:=NULL; v_no_aplica:=FALSE;
   v_detalle:=SUBSTR(r.codigo||' / version '||r.version_num||'. ',1,180);
   CASE r.codigo
    WHEN 'CAPACIDAD_TANQUE' THEN
-    IF v_simbolo='L' AND v_cap>0 THEN v_observado:=v_cantidad; v_umbral:=v_cap*r.valor_limite/100; END IF;
+    IF v_simbolo='L' AND v_cap>0 THEN
+     v_observado:=v_cantidad; v_umbral:=v_cap*r.valor_limite/100;
+    ELSIF v_simbolo<>'L' THEN v_motivo:='El combustible no está medido en litros.';
+    ELSE v_motivo:='No hay una capacidad de tanque válida para el vehículo.';
+    END IF;
    WHEN 'LIMITE_VOLUMEN' THEN
-    IF v_simbolo='L' THEN v_observado:=fn_volumen_vehiculo(v_veh,v_comb,v_inicio,v_fecha,p_tx); END IF;
+    IF v_simbolo='L' THEN v_observado:=fn_volumen_vehiculo(v_veh,v_comb,v_inicio,v_fecha,p_tx);
+    ELSE v_motivo:='El combustible no está medido en litros.';
+    END IF;
    WHEN 'CAPACIDAD_ACUMULADA' THEN
     IF v_simbolo='L' AND v_cap>0 THEN
      v_observado:=fn_volumen_vehiculo(v_veh,v_comb,v_inicio,v_fecha,p_tx); v_umbral:=v_cap*r.valor_limite/100;
+    ELSIF v_simbolo<>'L' THEN v_motivo:='El combustible no está medido en litros.';
+    ELSE v_motivo:='No hay una capacidad de tanque válida para el vehículo.';
     END IF;
    WHEN 'LIMITE_FRECUENCIA' THEN
-    SELECT COUNT(*) INTO v_observado FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
-    WHERE cv.id_vehiculo=v_veh AND t.id_combustible=v_comb AND t.estado_despacho='DESPACHADA'
-    AND t.fecha_hora>v_inicio AND (t.fecha_hora<v_fecha OR(t.fecha_hora=v_fecha AND t.id_transaccion<=p_tx));
-    v_unidad_eval:=v_unidad_conteo;
+    IF v_unidad_conteo IS NULL THEN v_motivo:='No está configurada una unidad de conteo.';
+    ELSE
+     SELECT COUNT(*) INTO v_observado FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
+     WHERE cv.id_vehiculo=v_veh AND t.id_combustible=v_comb AND t.estado_despacho='DESPACHADA'
+     AND t.fecha_hora>v_inicio AND (t.fecha_hora<v_fecha OR(t.fecha_hora=v_fecha AND t.id_transaccion<=p_tx));
+     v_unidad_eval:=v_unidad_conteo;
+    END IF;
    WHEN 'MULTIPLES_ESTACIONES' THEN
-    SELECT COUNT(DISTINCT s.id_estacion) INTO v_observado FROM transaccion t
-    JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion JOIN surtidor s ON s.id_surtidor=t.id_surtidor
-    WHERE cv.id_vehiculo=v_veh AND t.id_combustible=v_comb AND t.estado_despacho='DESPACHADA'
-    AND t.fecha_hora>v_inicio AND (t.fecha_hora<v_fecha OR(t.fecha_hora=v_fecha AND t.id_transaccion<=p_tx));
-    v_unidad_eval:=v_unidad_conteo;
+    IF v_unidad_conteo IS NULL THEN v_motivo:='No está configurada una unidad de conteo.';
+    ELSE
+     SELECT COUNT(DISTINCT s.id_estacion) INTO v_observado FROM transaccion t
+     JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion JOIN surtidor s ON s.id_surtidor=t.id_surtidor
+     WHERE cv.id_vehiculo=v_veh AND t.id_combustible=v_comb AND t.estado_despacho='DESPACHADA'
+     AND t.fecha_hora>v_inicio AND (t.fecha_hora<v_fecha OR(t.fecha_hora=v_fecha AND t.id_transaccion<=p_tx));
+     v_unidad_eval:=v_unidad_conteo;
+    END IF;
    WHEN 'MAX_VEHICULOS' THEN
-    SELECT COUNT(DISTINCT id_vehiculo) INTO v_observado FROM registro_ruat
-    WHERE id_persona=v_persona AND fecha_inicio<=v_fecha AND(fecha_fin IS NULL OR fecha_fin>v_fecha);
-    v_unidad_eval:=v_unidad_conteo;
+    IF v_unidad_conteo IS NULL THEN v_motivo:='No está configurada una unidad de conteo.';
+    ELSE
+     SELECT COUNT(DISTINCT id_vehiculo) INTO v_observado FROM registro_ruat
+     WHERE id_persona=v_persona AND fecha_inicio<=v_fecha AND(fecha_fin IS NULL OR fecha_fin>v_fecha);
+     v_unidad_eval:=v_unidad_conteo;
+    END IF;
    WHEN 'CONCENTRACION_PROPIETARIO' THEN
     IF v_simbolo='L' THEN
      SELECT COUNT(DISTINCT cv.id_vehiculo),NVL(SUM(d.cantidad),0) INTO v_num,v_observado
@@ -166,7 +184,9 @@ BEGIN
      JOIN detalle_transaccion d ON d.id_transaccion=t.id_transaccion
      WHERE t.id_persona=v_persona AND t.estado_despacho='DESPACHADA' AND d.id_combustible=v_comb
      AND t.fecha_hora>v_inicio AND(t.fecha_hora<v_fecha OR(t.fecha_hora=v_fecha AND t.id_transaccion<=p_tx));
-     IF v_num<2 THEN v_observado:=NULL; END IF;
+     IF v_num<2 THEN v_observado:=NULL; v_motivo:='No hay operaciones de al menos dos vehículos del titular en el período.';
+     END IF;
+    ELSE v_motivo:='El combustible no está medido en litros.';
     END IF;
    WHEN 'CONSUMO_ESPERADO' THEN
     IF v_simbolo='L' THEN
@@ -177,32 +197,64 @@ BEGIN
       AND vigente_desde<=v_fecha AND(vigente_hasta IS NULL OR vigente_hasta>v_fecha);
       v_observado:=fn_volumen_vehiculo(v_veh,v_comb,v_inicio,v_fecha,p_tx);
       v_umbral:=v_esperado*(r.dias*1440/v_minutos)*(1+r.valor_limite/100);
-     EXCEPTION WHEN NO_DATA_FOUND THEN NULL;
+     EXCEPTION WHEN NO_DATA_FOUND THEN v_motivo:='No existe una referencia de consumo vigente para el vehículo y combustible.';
      END;
+    ELSE v_motivo:='El combustible no está medido en litros.';
     END IF;
    WHEN 'GEOLOCALIZACION' THEN
     BEGIN
-     SELECT id_transaccion,fecha_hora,id_municipio INTO v_anterior,v_anterior_fecha,v_origen FROM (
-       SELECT t.id_transaccion,t.fecha_hora,e.id_municipio FROM transaccion t
-       JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion JOIN surtidor s ON s.id_surtidor=t.id_surtidor
-       JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
-       WHERE cv.id_vehiculo=v_veh AND t.estado_despacho='DESPACHADA' AND t.fecha_hora>v_inicio
-       AND(t.fecha_hora<v_fecha OR(t.fecha_hora=v_fecha AND t.id_transaccion<p_tx))
-       ORDER BY t.fecha_hora DESC,t.id_transaccion DESC) WHERE ROWNUM=1;
-     IF v_origen<>v_municipio THEN
-      SELECT tiempo_min_minutos INTO v_viaje FROM tiempo_viaje
-       WHERE id_origen=v_origen AND id_destino=v_municipio AND fecha_actualizacion<=v_fecha;
-      v_observado:=(CAST(v_fecha AS DATE)-CAST(v_anterior_fecha AS DATE))*1440;
-      v_umbral:=v_viaje*r.valor_limite; v_inicio:=v_anterior_fecha; v_unidad_eval:=v_unidad_min;
-     ELSE v_observado:=NULL;
+     BEGIN
+      SELECT id_transaccion,fecha_hora,id_municipio INTO v_anterior,v_anterior_fecha,v_origen FROM (
+        SELECT t.id_transaccion,t.fecha_hora,e.id_municipio FROM transaccion t
+        JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion JOIN surtidor s ON s.id_surtidor=t.id_surtidor
+        JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
+        WHERE cv.id_vehiculo=v_veh AND t.estado_despacho='DESPACHADA' AND t.fecha_hora>v_inicio
+        AND(t.fecha_hora<v_fecha OR(t.fecha_hora=v_fecha AND t.id_transaccion<p_tx))
+        ORDER BY t.fecha_hora DESC,t.id_transaccion DESC) WHERE ROWNUM=1;
+     EXCEPTION WHEN NO_DATA_FOUND THEN
+      v_motivo:='No hay una operación previa del vehículo dentro de la ventana.';
+     END;
+     IF v_anterior IS NOT NULL AND v_origen=v_municipio THEN
+      v_no_aplica:=TRUE;
+     ELSIF v_anterior IS NOT NULL THEN
+      BEGIN
+       SELECT tiempo_min_minutos INTO v_viaje FROM tiempo_viaje
+        WHERE id_origen=v_origen AND id_destino=v_municipio AND fecha_actualizacion<=v_fecha;
+       v_observado:=(CAST(v_fecha AS DATE)-CAST(v_anterior_fecha AS DATE))*1440;
+       v_umbral:=v_viaje*r.valor_limite; v_inicio:=v_anterior_fecha; v_unidad_eval:=v_unidad_min;
+       IF v_unidad_min IS NULL THEN
+        v_observado:=NULL; v_motivo:='No está configurada una unidad de minutos.';
+       END IF;
+      EXCEPTION WHEN NO_DATA_FOUND THEN
+       v_motivo:='No hay un tiempo de viaje vigente para los municipios del trayecto.';
+      END;
      END IF;
-    EXCEPTION WHEN NO_DATA_FOUND THEN v_observado:=NULL;
+    EXCEPTION WHEN NO_DATA_FOUND THEN
+     v_observado:=NULL; v_motivo:='Falta información geográfica necesaria para evaluar el trayecto.';
     END;
    ELSE RAISE_APPLICATION_ERROR(-20231,'Tipo no implementado.');
   END CASE;
+  IF v_observado IS NULL AND v_motivo IS NULL AND NOT v_no_aplica THEN
+   v_motivo:='Falta información necesaria para evaluar esta regla.';
+  END IF;
+  IF v_motivo IS NOT NULL THEN
+   MERGE INTO evaluacion_regla e USING(SELECT r.id_regla id_regla,p_tx id_transaccion FROM dual) x
+    ON(e.id_regla=x.id_regla AND e.id_transaccion=x.id_transaccion)
+    WHEN MATCHED THEN UPDATE SET e.fecha=LOCALTIMESTAMP,e.motivo=v_motivo
+    WHEN NOT MATCHED THEN INSERT(id_regla,id_transaccion,id_vehiculo,fecha,motivo)
+     VALUES(x.id_regla,x.id_transaccion,v_veh,LOCALTIMESTAMP,v_motivo);
+  ELSE
+   DELETE FROM evaluacion_regla WHERE id_regla=r.id_regla AND id_transaccion=p_tx;
+  END IF;
   IF v_observado IS NOT NULL AND ((r.codigo='GEOLOCALIZACION' AND v_observado<v_umbral)
      OR(r.codigo<>'GEOLOCALIZACION' AND v_observado>v_umbral)) THEN
    IF v_unidad_eval IS NULL THEN RAISE_APPLICATION_ERROR(-20232,'Falta unidad de evaluacion del motor.'); END IF;
+   IF v_umbral<=0 THEN v_ratio:=1;
+   ELSIF r.codigo='GEOLOCALIZACION' THEN v_ratio:=(v_umbral-v_observado)/v_umbral;
+   ELSE v_ratio:=(v_observado-v_umbral)/v_umbral;
+   END IF;
+   v_nivel:=CASE WHEN v_ratio<=0.10 THEN 'BAJA' WHEN v_ratio<=0.25 THEN 'MEDIA'
+     WHEN v_ratio<=0.50 THEN 'ALTA' ELSE 'CRITICA' END;
    v_detalle:=SUBSTR(v_detalle||'Observado '||TO_CHAR(ROUND(v_observado,4))||'; umbral '||TO_CHAR(ROUND(v_umbral,4))||
      '. Ventana '||TO_CHAR(v_inicio,'YYYY-MM-DD HH24:MI:SS')||' a '||TO_CHAR(v_fecha,'YYYY-MM-DD HH24:MI:SS')||
      '. Requiere revision, no demuestra fraude.',1,400);
@@ -210,7 +262,7 @@ BEGIN
     INSERT INTO alerta(id_regla,id_transaccion,id_vehiculo,fecha,nivel,detalle,estado,
      valor_observado,valor_umbral_aplicado,id_unidad_evaluacion,inicio_ventana,fin_ventana,
      id_referencia,clave_deteccion,origen_evidencia)
-    VALUES(r.id_regla,p_tx,v_veh,v_fecha,'ALTA',v_detalle,'PENDIENTE',ROUND(v_observado,4),ROUND(v_umbral,4),
+    VALUES(r.id_regla,p_tx,v_veh,v_fecha,v_nivel,v_detalle,'PENDIENTE',ROUND(v_observado,4),ROUND(v_umbral,4),
      v_unidad_eval,v_inicio,v_fecha,v_ref,'MOTOR:'||p_tx||':'||r.id_regla,'CALCULADA') RETURNING id_alerta INTO v_alerta;
     p_generadas:=p_generadas+1;
     INSERT INTO alerta_operacion(id_alerta,id_transaccion)

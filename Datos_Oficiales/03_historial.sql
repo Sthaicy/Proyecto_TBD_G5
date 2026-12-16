@@ -551,7 +551,11 @@ BEGIN
         valor_observado, valor_umbral_aplicado, id_unidad_evaluacion,
         clave_deteccion, origen_evidencia
       )
-      SELECT regla_cap, tx, x.id_vehiculo, fh, 'ALTA',
+      SELECT regla_cap, tx, x.id_vehiculo, fh,
+             CASE WHEN d.cantidad<=x.capacidad_aplicada_lt*1.10 THEN 'BAJA'
+                  WHEN d.cantidad<=x.capacidad_aplicada_lt*1.25 THEN 'MEDIA'
+                  WHEN d.cantidad<=x.capacidad_aplicada_lt*1.50 THEN 'ALTA'
+                  ELSE 'CRITICA' END,
              'H26: exceso registrado; no despachado', 'PENDIENTE',
              d.cantidad, x.capacidad_aplicada_lt, litro,
              'H26-CAP-' || TO_CHAR(tx), 'CALCULADA'

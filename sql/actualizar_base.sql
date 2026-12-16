@@ -4,6 +4,7 @@ SET ECHO OFF
 SET DEFINE OFF
 WHENEVER OSERROR EXIT FAILURE ROLLBACK
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK
+@@08_seguimiento_alertas.sql
 @@02_logica_negocio.sql
 @@06_registro_accesos.sql
 @@07_idempotencia_ventas.sql

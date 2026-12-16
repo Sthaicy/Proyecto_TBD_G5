@@ -7,11 +7,27 @@ Los indicadores superiores, el volumen diario, los desgloses de alertas y las ú
 | Consulta GET | Alcance y datos |
 | --- | --- |
 | `/api/dashboard/estaciones` | Todas las estaciones con código ANH, municipio, departamento, coordenadas y estado operativo. Cuenta alertas activas distintas y surtidores afectados. |
-| `/api/dashboard/analisis` | Acepta `dias` de 1 a 90, `hasta` en formato AAAA-MM-DD y los identificadores opcionales `estacion` y `surtidor`. Valida la pertenencia del surtidor. Devuelve KPI, serie diaria por unidad, desgloses, surtidores e indicadores de consumo. |
+| `/api/dashboard/analisis` | Acepta `dias` de 1 a 90, `hasta` en formato AAAA-MM-DD y los identificadores opcionales `estacion` y `surtidor`. Valida la pertenencia del surtidor. Devuelve KPI y los nueve indicadores detallados abajo, además de las series y consultas de apoyo. |
 | `/api/alertas?estacion_id=…` | Lista paginada de alertas de la estación para administración y fiscalización, incluida su evidencia vinculada. |
 | `/api/dashboard` | Agregados históricos nacionales por propietario, regla, tipo, nivel y estado. El perfil analítico recibe etiquetas anónimas para los propietarios. |
 
 Las consultas SQL se encuentran en `web/backend/dashboard_mapa.py`. Se vinculan las alertas a través de la operación principal y de las transacciones documentadas en `alerta_operacion`. Una alerta asociada a dos surtidores de una estación cuenta una vez en el total de esa estación. Las alertas sin vínculo geográfico entran en el desglose nacional. El mapa considera activas las pendientes, en revisión y confirmadas. El rojo tiene prioridad cuando existe al menos una activa alta o crítica.
+
+## Nueve indicadores de período
+
+| N.º | Indicador | Alcance |
+| --- | --- | --- |
+| 1 | Alertas por tipo, nivel y estado | Período; limita a estación/surtidor cuando se seleccionan. |
+| 2 | Propietarios con varios vehículos y mayor volumen acumulado | Período; solo operaciones con titularidad RUAT vigente al momento de la carga. Top 10 por unidad. Los nombres se anonimizan para Analista. |
+| 3 | Alertas y operaciones sospechosas por regla | Período nacional. La tabla distingue alertas, operaciones principales y operaciones vinculadas como evidencia. |
+| 4 | Volumen abastecido por estación | Período, estación y surtidor seleccionados; separado por combustible/unidad. |
+| 5 | Combustible recibido, vendido y saldo estimado | Recepciones y ventas dentro del período; saldo al cierre del día `hasta`, incluyendo stock inicial y ajustes. |
+| 6 | Días y horarios de mayor actividad | Top 20 combinaciones de día ISO y hora boliviana por cantidad de despachos. |
+| 7 | Diez vehículos con mayor volumen abastecido | Período nacional, Top 10 por unidad para no comparar litros con otras unidades. |
+| 8 | Vehículos que superan dos capacidades en menos de 24 horas | Acumulado móvil de operaciones despachadas estrictamente dentro de 24 horas; nacional por período y según la capacidad registrada. |
+| 9 | Volumen real frente a referencia por categoría | Período y estación/surtidor seleccionados; sin selección geográfica es nacional. |
+
+En el indicador 3, el selector define la columna **Operaciones contadas**: solo la operación principal distinta, o la unión sin duplicados de la operación principal y todas las operaciones registradas como evidencia. La tabla conserva visibles por separado los conteos de alertas, principales y evidencia. El conteo de operaciones vinculadas es distinto por identificador de transacción; no suma varias veces una misma transacción.
 
 El volumen suma los tramos de `detalle_transaccion` únicamente para transacciones despachadas. Cada unidad tiene su propia serie. La línea normal representa el volumen de los 28 días anteriores dividido entre 28. Si existen despachos previos, los días sin despacho aportan cero. Sin historial de la unidad, la interfaz indica que falta referencia. Los puntos rojos corresponden a fechas de alerta en la selección geográfica, independientemente de la unidad mostrada. El informe por categoría usa la referencia vigente de Oracle por vehículo, uso, combustible, cilindrada y ventana temporal.
 

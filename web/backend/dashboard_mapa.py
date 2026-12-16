@@ -95,6 +95,169 @@ def router(user, allowed):
                 WHERE t.estado_despacho='DESPACHADA' AND t.fecha_hora>=:base AND t.fecha_hora<:fin AND {AMBITO}
                 GROUP BY TRUNC(t.fecha_hora),u.simbolo ORDER BY dia""",
                 base=desde-timedelta(days=28), fin=fin, **ids)
+            propietarios = db.rows(conn, '''WITH cargas AS (
+                SELECT p.id_persona,p.nombres||' '||p.apellidos nombre,cv.id_vehiculo,d.cantidad,
+                    um.simbolo unidad,t.id_transaccion
+                FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
+                JOIN persona p ON p.id_persona=t.id_persona
+                JOIN detalle_transaccion d ON d.id_transaccion=t.id_transaccion
+                JOIN combustible c ON c.id_combustible=d.id_combustible
+                JOIN unidad_medida um ON um.id_unidad=c.id_unidad
+                WHERE t.estado_despacho='DESPACHADA' AND t.fecha_hora>=:desde AND t.fecha_hora<:fin
+                    AND EXISTS (SELECT 1 FROM registro_ruat rr WHERE rr.id_vehiculo=cv.id_vehiculo
+                        AND rr.id_persona=t.id_persona AND rr.fecha_inicio<=t.fecha_hora
+                        AND (rr.fecha_fin IS NULL OR rr.fecha_fin>t.fecha_hora))
+            ), grupos AS (
+                SELECT id_persona,nombre,unidad,COUNT(DISTINCT id_vehiculo) vehiculos,
+                    SUM(cantidad) volumen,COUNT(DISTINCT id_transaccion) operaciones
+                FROM cargas GROUP BY id_persona,nombre,unidad
+                HAVING COUNT(DISTINCT id_vehiculo)>1
+            ), ordenados AS (
+                SELECT id_persona,nombre,unidad,vehiculos,volumen,operaciones,
+                    ROW_NUMBER() OVER(PARTITION BY unidad ORDER BY volumen DESC,id_persona) posicion
+                FROM grupos
+            )
+            SELECT CASE WHEN :anonimo=1 THEN 'Propietario '||TO_CHAR(posicion) ELSE nombre END nombre,
+                vehiculos,volumen,unidad,operaciones
+            FROM ordenados WHERE posicion<=10 ORDER BY unidad,posicion''',
+                desde=desde, fin=fin, anonimo=int(account['rol']=='analista'))
+            reglas = db.rows(conn, '''WITH alertas_periodo AS (
+                SELECT a.id_alerta,a.id_regla,a.id_transaccion
+                FROM alerta a WHERE a.fecha>=:desde AND a.fecha<:fin
+            ), alertas_regla AS (
+                SELECT id_regla,COUNT(DISTINCT id_alerta) alertas,
+                    COUNT(DISTINCT id_transaccion) operaciones_principales
+                FROM alertas_periodo GROUP BY id_regla
+            ), evidencia_regla AS (
+                SELECT ap.id_regla,COUNT(DISTINCT ao.id_transaccion) operaciones_vinculadas
+                FROM alertas_periodo ap JOIN alerta_operacion ao ON ao.id_alerta=ap.id_alerta
+                GROUP BY ap.id_regla
+            ), operaciones_regla AS (
+                SELECT id_regla,id_transaccion FROM alertas_periodo WHERE id_transaccion IS NOT NULL
+                UNION
+                SELECT ap.id_regla,ao.id_transaccion FROM alertas_periodo ap
+                JOIN alerta_operacion ao ON ao.id_alerta=ap.id_alerta
+            ), todas_regla AS (
+                SELECT id_regla,COUNT(DISTINCT id_transaccion) operaciones_todas
+                FROM operaciones_regla GROUP BY id_regla
+            )
+            SELECT r.id_regla,r.descripcion regla,ar.alertas,ar.operaciones_principales,
+                NVL(er.operaciones_vinculadas,0) operaciones_vinculadas,
+                NVL(tr.operaciones_todas,0) operaciones_todas
+            FROM alertas_regla ar JOIN regla r ON r.id_regla=ar.id_regla
+            LEFT JOIN evidencia_regla er ON er.id_regla=ar.id_regla
+            LEFT JOIN todas_regla tr ON tr.id_regla=ar.id_regla
+            ORDER BY ar.alertas DESC,r.id_regla''', desde=desde, fin=fin)
+            volumen_estaciones = db.rows(conn, f"""
+                SELECT e.id_estacion id,e.nombre estacion,c.nombre combustible,um.simbolo unidad,
+                    SUM(d.cantidad) volumen,COUNT(DISTINCT t.id_transaccion) operaciones
+                FROM transaccion t JOIN detalle_transaccion d ON d.id_transaccion=t.id_transaccion
+                JOIN surtidor s ON s.id_surtidor=t.id_surtidor
+                JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
+                JOIN combustible c ON c.id_combustible=d.id_combustible
+                JOIN unidad_medida um ON um.id_unidad=c.id_unidad
+                WHERE t.estado_despacho='DESPACHADA' AND {PERIODO} AND {AMBITO}
+                GROUP BY e.id_estacion,e.nombre,c.nombre,um.simbolo ORDER BY volumen DESC""", **params)
+            inventario = db.rows(conn, '''WITH recepciones AS (
+                SELECT ta.id_tanque,
+                    SUM(CASE WHEN r.fecha_hora>=:desde AND r.fecha_hora<:fin THEN r.cantidad ELSE 0 END) recibidos,
+                    SUM(CASE WHEN r.fecha_hora>=ta.fecha_inicio AND r.fecha_hora<:fin THEN r.cantidad ELSE 0 END) acumulado
+                FROM tanque ta LEFT JOIN recepcion_combustible r ON r.id_tanque=ta.id_tanque
+                    AND r.fecha_hora<:fin
+                WHERE ta.fecha_inicio<:fin GROUP BY ta.id_tanque
+            ), ventas AS (
+                SELECT ta.id_tanque,
+                    SUM(CASE WHEN t.fecha_hora>=:desde AND t.fecha_hora<:fin THEN d.cantidad ELSE 0 END) vendidos,
+                    SUM(CASE WHEN t.fecha_hora>=ta.fecha_inicio AND t.fecha_hora<:fin THEN d.cantidad ELSE 0 END) acumulado
+                FROM tanque ta LEFT JOIN surtidor s ON s.id_tanque=ta.id_tanque
+                LEFT JOIN transaccion t ON t.id_surtidor=s.id_surtidor AND t.estado_despacho='DESPACHADA'
+                    AND t.fecha_hora<:fin
+                LEFT JOIN detalle_transaccion d ON d.id_transaccion=t.id_transaccion
+                WHERE ta.fecha_inicio<:fin GROUP BY ta.id_tanque
+            ), ajustes AS (
+                SELECT ta.id_tanque,SUM(CASE WHEN a.fecha_hora>=ta.fecha_inicio AND a.fecha_hora<:fin
+                    THEN a.cantidad ELSE 0 END) acumulado
+                FROM tanque ta LEFT JOIN ajuste_inventario a ON a.id_tanque=ta.id_tanque AND a.fecha_hora<:fin
+                WHERE ta.fecha_inicio<:fin GROUP BY ta.id_tanque
+            )
+            SELECT ta.id_tanque id,e.nombre estacion,ta.codigo tanque,c.nombre combustible,um.simbolo unidad,
+                NVL(r.recibidos,0) recibidos,NVL(v.vendidos,0) vendidos,
+                ta.stock_inicial+NVL(r.acumulado,0)-NVL(v.acumulado,0)+NVL(a.acumulado,0) saldo_estimado
+            FROM tanque ta JOIN estacion_servicio e ON e.id_estacion=ta.id_estacion
+            JOIN combustible c ON c.id_combustible=ta.id_combustible
+            JOIN unidad_medida um ON um.id_unidad=c.id_unidad
+            LEFT JOIN recepciones r ON r.id_tanque=ta.id_tanque
+            LEFT JOIN ventas v ON v.id_tanque=ta.id_tanque
+            LEFT JOIN ajustes a ON a.id_tanque=ta.id_tanque
+            WHERE ta.fecha_inicio<:fin AND (:estacion IS NULL OR ta.id_estacion=:estacion)
+                AND (:surtidor IS NULL OR EXISTS (SELECT 1 FROM surtidor s
+                    WHERE s.id_tanque=ta.id_tanque AND s.id_surtidor=:surtidor))
+            ORDER BY e.nombre,ta.codigo''', **params)
+            actividad = db.rows(conn, f"""
+                SELECT TRUNC(CAST(t.fecha_hora AS DATE))-TRUNC(CAST(t.fecha_hora AS DATE),'IW')+1 dia_semana,
+                    TO_NUMBER(TO_CHAR(t.fecha_hora,'HH24')) hora,COUNT(DISTINCT t.id_transaccion) operaciones
+                FROM transaccion t JOIN surtidor s ON s.id_surtidor=t.id_surtidor
+                WHERE t.estado_despacho='DESPACHADA' AND {PERIODO} AND {AMBITO}
+                GROUP BY TRUNC(CAST(t.fecha_hora AS DATE))-TRUNC(CAST(t.fecha_hora AS DATE),'IW')+1,
+                    TO_NUMBER(TO_CHAR(t.fecha_hora,'HH24'))
+                ORDER BY operaciones DESC,dia_semana,hora FETCH FIRST 20 ROWS ONLY""", **params)
+            vehiculos = db.rows(conn, f"""WITH consumos AS (
+                SELECT v.id_vehiculo,v.placa,tv.nombre categoria,um.simbolo unidad,
+                    SUM(d.cantidad) volumen,COUNT(DISTINCT t.id_transaccion) operaciones
+                FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
+                JOIN vehiculo v ON v.id_vehiculo=cv.id_vehiculo
+                JOIN ficha_aduana f ON f.id_ficha=v.id_ficha
+                JOIN tipo_vehiculo tv ON tv.id_tipo_vehiculo=f.id_tipo_vehiculo
+                JOIN detalle_transaccion d ON d.id_transaccion=t.id_transaccion
+                JOIN combustible c ON c.id_combustible=d.id_combustible
+                JOIN unidad_medida um ON um.id_unidad=c.id_unidad
+                WHERE t.estado_despacho='DESPACHADA' AND {PERIODO}
+                GROUP BY v.id_vehiculo,v.placa,tv.nombre,um.simbolo
+            ), ordenados AS (
+                SELECT consumos.*,
+                    ROW_NUMBER() OVER(PARTITION BY unidad ORDER BY volumen DESC,id_vehiculo) posicion
+                FROM consumos
+            )
+            SELECT CASE WHEN :anonimo=1 THEN 'Vehículo '||TO_CHAR(posicion) ELSE placa END placa,
+                categoria,unidad,volumen,operaciones FROM ordenados
+            WHERE posicion<=10 ORDER BY unidad,posicion""", desde=desde, fin=fin,
+                anonimo=int(account['rol']=='analista'))
+            capacidad_doble = db.rows(conn, '''WITH cargas AS (
+                SELECT t.id_transaccion,t.fecha_hora,cv.id_vehiculo,v.placa,tv.nombre categoria,
+                    t.id_combustible,c.nombre combustible,um.simbolo unidad,cv.capacidad_aplicada_lt capacidad,
+                    SUM(d.cantidad) cantidad
+                FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
+                JOIN vehiculo v ON v.id_vehiculo=cv.id_vehiculo
+                JOIN ficha_aduana f ON f.id_ficha=v.id_ficha
+                JOIN tipo_vehiculo tv ON tv.id_tipo_vehiculo=f.id_tipo_vehiculo
+                JOIN detalle_transaccion d ON d.id_transaccion=t.id_transaccion
+                JOIN combustible c ON c.id_combustible=d.id_combustible
+                JOIN unidad_medida um ON um.id_unidad=c.id_unidad
+                WHERE t.estado_despacho='DESPACHADA' AND um.simbolo='L'
+                    AND t.fecha_hora>=:desde-NUMTODSINTERVAL(1,'DAY') AND t.fecha_hora<:fin
+                GROUP BY t.id_transaccion,t.fecha_hora,cv.id_vehiculo,v.placa,tv.nombre,
+                    t.id_combustible,c.nombre,um.simbolo,cv.capacidad_aplicada_lt
+            ), ventanas AS (
+                SELECT cargas.*,
+                    SUM(cantidad) OVER(PARTITION BY id_vehiculo,id_combustible ORDER BY fecha_hora
+                        RANGE BETWEEN NUMTODSINTERVAL(86399.999999999,'SECOND') PRECEDING AND CURRENT ROW) litros_24h
+                FROM cargas
+            ), excedidas AS (
+                SELECT * FROM ventanas WHERE fecha_hora>=:desde AND capacidad>0 AND litros_24h>capacidad*2
+            ), resumidas AS (
+                SELECT id_vehiculo,placa,categoria,combustible,capacidad,MAX(litros_24h) litros_maximos,
+                    COUNT(DISTINCT id_transaccion) operaciones_excedidas,
+                    MAX(litros_24h/capacidad) factor
+                FROM excedidas GROUP BY id_vehiculo,placa,categoria,combustible,capacidad
+            ), ordenadas AS (
+                SELECT resumidas.*,
+                    ROW_NUMBER() OVER(ORDER BY factor DESC,id_vehiculo,combustible) posicion
+                FROM resumidas
+            )
+            SELECT CASE WHEN :anonimo=1 THEN 'Vehículo '||TO_CHAR(posicion) ELSE placa END placa,
+                categoria,combustible,capacidad,litros_maximos,operaciones_excedidas,factor
+            FROM ordenadas WHERE posicion<=100 ORDER BY posicion''',
+                desde=desde, fin=fin, anonimo=int(account['rol']=='analista'))
             recientes = []
             if estacion and account['rol'] != 'analista':
                 recientes = db.rows(conn, VINCULOS + f"""
@@ -110,6 +273,8 @@ def router(user, allowed):
             esperados = db.rows(conn, f"""WITH cargas AS ({BASE_REPORTE} AND {AMBITO} AND {PERIODO})
                 {CONSUMO_ESPERADO} ORDER BY categoria,combustible,unidad""", **params)
         return dict(desde=desde,hasta=hasta,kpis=kpis,surtidores=bombas,alertas=desglose,categorias=esperados,
-                    volumen=volumen,operaciones=recientes,cilindradas=categorias,dias_alerta=dias_alerta)
+                    volumen=volumen,operaciones=recientes,cilindradas=categorias,dias_alerta=dias_alerta,
+                    propietarios=propietarios,reglas=reglas,volumen_estaciones=volumen_estaciones,
+                    inventario=inventario,actividad=actividad,vehiculos=vehiculos,capacidad_doble=capacidad_doble)
 
     return api

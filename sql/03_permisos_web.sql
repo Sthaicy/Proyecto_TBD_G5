@@ -18,7 +18,7 @@ GRANT SELECT, INSERT ON FUEL_APP.transaccion TO FUEL_WEB;
 GRANT SELECT, INSERT ON FUEL_APP.carga_vehicular TO FUEL_WEB;
 GRANT SELECT, INSERT ON FUEL_APP.detalle_transaccion TO FUEL_WEB;
 GRANT SELECT ON FUEL_APP.alerta TO FUEL_WEB;
-GRANT UPDATE (estado, id_usuario_revisor, fecha_revision, observacion_revision) ON FUEL_APP.alerta TO FUEL_WEB;
+GRANT UPDATE (estado, id_usuario_revisor, id_usuario_responsable, fecha_revision, observacion_revision) ON FUEL_APP.alerta TO FUEL_WEB;
 GRANT SELECT ON FUEL_APP.municipio TO FUEL_WEB;
 GRANT SELECT ON FUEL_APP.departamento TO FUEL_WEB;
 GRANT SELECT ON FUEL_APP.ficha_aduana TO FUEL_WEB;
@@ -54,4 +54,5 @@ GRANT EXECUTE ON FUEL_APP.validar_parametros_alerta TO FUEL_WEB;
 GRANT EXECUTE ON FUEL_APP.cambiar_estado_usuario_web TO FUEL_WEB;
 GRANT EXECUTE ON FUEL_APP.bloquear_stock_surtidor TO FUEL_WEB;
 GRANT SELECT ON FUEL_APP.alerta_operacion TO FUEL_WEB;
+GRANT SELECT ON FUEL_APP.evaluacion_regla TO FUEL_WEB;
 PROMPT Permisos de FUEL_WEB actualizados.

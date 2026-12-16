@@ -9,11 +9,11 @@
   <link rel="stylesheet" href="leaflet/leaflet.css">
   <link rel="stylesheet" href="mapa.css">
   <script defer src="leaflet/leaflet.js"></script>
-  <script defer src="mapa.js"></script>
+  <script defer src="mapa.js?v=2"></script>
   <script defer src="charts.js"></script>
   <script defer src="admin.js?v=6"></script>
   <script defer src="operador.js?v=11"></script>
-  <script defer src="app.js?v=9"></script>
+  <script defer src="app.js?v=11"></script>
 </head>
 <body>
   <main id="acceso" class="access">
@@ -76,6 +76,7 @@
           <div class="section-head">
             <h1 id="titulo-dashboard" tabindex="-1">Dashboard de abastecimiento</h1>
             <p id="resumen-perfil" class="muted"></p>
+            <p id="actualizacion-dashboard" class="muted" role="status">Actualización automática como máximo cada minuto.</p>
           </div>
           <div class="cards" id="totales"></div>
           <article id="territorio" class="card territorio">
@@ -106,12 +107,65 @@
               <p class="muted">La referencia es el promedio diario de los 28 días anteriores al período, para la misma unidad y selección.</p>
               <div id="comparativa"></div>
               <details><summary>Ver valores diarios y alertas</summary><div id="serie-tabla"></div></details>
-              <h3 id="titulo-alertas-mapa"></h3><div id="mapa-desglose"></div>
-              <button id="mapa-ver-alertas" hidden>Ver alertas de la estación</button>
+              <h2>Nueve indicadores</h2>
+              <p class="muted">Los indicadores respetan el período seleccionado; las tarjetas indican cuándo también aplican la estación o el surtidor.</p>
+              <div id="indicadores-periodo" class="dashboard-grid">
+                <article class="card">
+                  <h3>1. Alertas por tipo, nivel y estado</h3>
+                  <p class="muted">Filtrado por período y, si está seleccionada, estación/surtidor.</p>
+                  <p id="titulo-alertas-mapa"></p><div id="mapa-desglose"></div>
+                  <button id="mapa-ver-alertas" hidden>Ver alertas de la estación</button>
+                </article>
+                <article class="card">
+                  <h3>2. Propietarios con varios vehículos y mayor volumen</h3>
+                  <p class="muted">Cargas despachadas; RUAT vigente en la fecha de cada operación. Nacional por período.</p>
+                  <div id="indicador-propietarios"></div>
+                </article>
+                <article class="card wide">
+                  <h3>3. Operaciones sospechosas por regla</h3>
+                  <p class="muted">Alcance nacional para el período. Se muestra el número de alertas, operaciones principales distintas y operaciones distintas vinculadas como evidencia.</p>
+                  <label>Operaciones contadas
+                    <select id="regla-operaciones-modo">
+                      <option value="principal">Solo operación principal (distinta)</option>
+                      <option value="todas">Operación principal y todas las vinculadas (distintas)</option>
+                    </select>
+                  </label>
+                  <div id="indicador-reglas"></div>
+                </article>
+                <article class="card">
+                  <h3>4. Volumen abastecido por estación</h3>
+                  <p class="muted">Período, estación y surtidor seleccionados; desglosado por combustible/unidad.</p>
+                  <div id="indicador-volumen-estaciones"></div>
+                </article>
+                <article class="card">
+                  <h3>5. Recibido, vendido y saldo estimado</h3>
+                  <p class="muted">Recepciones y ventas del período; saldo al cierre del día seleccionado, con ajustes.</p>
+                  <div id="indicador-inventario"></div>
+                </article>
+                <article class="card">
+                  <h3>6. Días y horarios de mayor actividad</h3>
+                  <p class="muted">20 combinaciones más activas por operaciones despachadas, en hora local de Bolivia.</p>
+                  <div id="indicador-actividad"></div>
+                </article>
+                <article class="card">
+                  <h3>7. Diez vehículos con mayor volumen abastecido</h3>
+                  <p class="muted">Nacional por período; se ordena por unidad para no comparar unidades distintas.</p>
+                  <div id="indicador-vehiculos"></div>
+                </article>
+                <article class="card">
+                  <h3>8. Más de dos capacidades en menos de 24 horas</h3>
+                  <p class="muted">Acumulado móvil estrictamente menor a 24 h; nacional por período y según la capacidad registrada.</p>
+                  <div id="indicador-capacidad-doble"></div>
+                </article>
+                <article class="card wide">
+                  <h3>9. Volumen real frente a referencia por categoría</h3>
+                  <p class="muted">Global o por estación/surtidor y período seleccionado. Es volumen abastecido, no telemetría de consumo del motor.</p>
+                  <div id="mapa-categorias"></div>
+                </article>
+              </div>
               <div id="mapa-local" hidden><h3>Surtidores de la estación</h3><div id="mapa-bombas"></div>
                 <div id="mapa-recientes"><h3>Últimas operaciones del período</h3><div id="mapa-operaciones"></div></div></div>
               <details><summary>Consumo diario por cilindrada</summary><div id="mapa-cilindradas"></div></details>
-              <details><summary>Consumo real y de referencia por categoría</summary><div id="mapa-categorias"></div></details>
             </div>
           </article>
           <article id="analisis-dashboard" class="card dashboard-reportes" hidden>
@@ -261,6 +315,10 @@
             </form>
             <div id="lista-alertas"></div>
             <div class="pagination"><button id="alertas-mas" type="button">Cargar más alertas</button></div>
+            <h2>Reglas no evaluables</h2>
+            <p class="muted">Resultados separados de las alertas: falta información para determinar si la regla se incumplió.</p>
+            <div id="lista-no-evaluables"></div>
+            <div class="pagination"><button id="no-evaluables-mas" type="button">Cargar más resultados</button></div>
           </article>
           <dialog id="detalle" class="modal" aria-labelledby="titulo-alerta">
             <header class="modal-head">
@@ -269,6 +327,14 @@
             </header>
             <div id="evidencia"></div>
             <p id="error-alerta" class="error" role="status"></p>
+            <form id="asignacion-responsable">
+              <label>Responsable de revisión
+                <select id="responsable-alerta" name="id_usuario">
+                  <option value="">Sin responsable</option>
+                </select>
+              </label>
+              <button type="submit">Asignar responsable</button>
+            </form>
             <form id="revision">
               <label>Decisión <select name="decision" id="decision" required></select></label>
               <label>Observación <textarea name="observacion" required maxlength="400" rows="3"></textarea></label>

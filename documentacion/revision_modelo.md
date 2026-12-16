@@ -1,8 +1,10 @@
 # Modelo y reglas del sistema
 
-El modelo inicial tiene 42 tablas. `sql/02_logica_negocio.sql` añade
-`alerta_operacion`, para un total de 43. `sql/06_registro_accesos.sql` crea de
-forma idempotente el registro de accesos al actualizar bases existentes. No se necesita otra VM ni otra base.
+El modelo inicial tiene 43 tablas. `sql/02_logica_negocio.sql` añade
+`alerta_operacion`, para un total de 44. `sql/08_seguimiento_alertas.sql`
+actualiza de forma idempotente las evaluaciones y responsables de alertas antes
+de instalar el motor. `sql/06_registro_accesos.sql` crea de forma idempotente el
+registro de accesos al actualizar bases existentes. No se necesita otra VM ni otra base.
 Los procedimientos PL/SQL residen en el Oracle que guarda los datos; el backend
 los invoca y confirma la venta y las alertas en una única transacción.
 
@@ -14,7 +16,14 @@ los invoca y confirma la venta y las alertas en una única transacción.
 | Operaciones | transaccion, carga_vehicular, compra_bidon, detalle_transaccion |
 | Configuración | regla, tipo_regla, regla_combustible, tipo_periodo, referencia_consumo, tiempo_viaje |
 | Precios | tipo_tarifa, precio_combustible, tipo_cambio |
-| Seguimiento | alerta, alerta_operacion, historial_alerta, auditoria |
+| Seguimiento | alerta, alerta_operacion, evaluacion_regla, historial_alerta, auditoria |
+
+La severidad se calcula por proporción del exceso: BAJA hasta 10%, MEDIA hasta
+25%, ALTA hasta 50% y CRÍTICA por encima de 50%. En reglas de geolocalización,
+la proporción se mide inversamente respecto al tiempo mínimo. Las evaluaciones
+sin información suficiente se guardan en `evaluacion_regla`, separadas de las
+alertas de incumplimiento. El responsable se guarda aparte del revisor efectivo;
+solo cuentas activas de Administrador, Auditor o Supervisor pueden asignarse.
 
 ## Semántica del motor
 

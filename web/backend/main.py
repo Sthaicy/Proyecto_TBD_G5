@@ -100,6 +100,9 @@ class Revision(BaseModel):
     estado: str
     observacion: str = Field(min_length=1, max_length=400)
 
+class ResponsableAlerta(BaseModel):
+    id_usuario: int | None = Field(default=None, gt=0)
+
 
 class EstadoUsuario(BaseModel):
     estado: Literal['ACTIVO', 'INACTIVO']
@@ -317,7 +320,7 @@ def cambiar_estado_usuario(id_usuario: Annotated[int, PathParameter(gt=0)],
             message = getattr(oracle_error, 'message', '').upper()
             if (code == 6550 and 'CAMBIAR_ESTADO_USUARIO_WEB' in message
                     and ('PLS-00201' in message or 'PLS-00905' in message)):
-                raise HTTPException(503, 'Revisa la instalación de sql/02_logica_negocio.sql y su permiso de ejecución.') from exc
+                raise HTTPException(503, 'Instala sql/08_seguimiento_alertas.sql antes de sql/02_logica_negocio.sql y verifica su permiso de ejecución.') from exc
             raise
 
         with lock:
@@ -570,8 +573,8 @@ def alertas(request: Request, offset: int = Query(0, ge=0), estado: str = '',
     allowed(account, 'supervisor', 'administrador')
     if estado and estado not in TRANSITIONS:
         raise HTTPException(422, 'Estado inválido.')
-    condiciones, valores = filtros(request.query_params, 'id,placa,regla,estacion,revisor',
-                                   'tipo,nivel,placa,estacion,revisor,dias,departamento,municipio')
+    condiciones, valores = filtros(request.query_params, 'id,placa,regla,estacion,revisor,responsable',
+                                   'tipo,nivel,placa,estacion,revisor,responsable,dias,departamento,municipio')
     rango, limites = fechas(desde, hasta)
     if estacion_id:
         condiciones.append("""id IN (WITH tx_estacion AS (
@@ -588,7 +591,8 @@ def alertas(request: Request, offset: int = Query(0, ge=0), estado: str = '',
         return listar(conn, '''SELECT a.id_alerta id,a.id_transaccion operacion,a.estado,a.nivel,a.detalle evidencia,
             r.descripcion regla,tr.codigo tipo,a.fecha,v.placa,a.origen_evidencia origen,e.nombre estacion,
             dep.nombre departamento,mun.nombre municipio,
-            u.username revisor,a.fecha_revision,a.observacion_revision,a.valor_observado,a.valor_umbral_aplicado,
+            u.username revisor,ur.id_usuario id_responsable,ur.username responsable,
+            a.fecha_revision,a.observacion_revision,a.valor_observado,a.valor_umbral_aplicado,
             um.simbolo unidad,a.inicio_ventana,a.fin_ventana,a.id_referencia,
             GREATEST(0,TRUNC(CAST(CASE WHEN a.estado IN ('ATENDIDA','DESCARTADA')
               THEN NVL(a.fecha_revision,LOCALTIMESTAMP) ELSE LOCALTIMESTAMP END AS DATE)-CAST(a.fecha AS DATE))) dias
@@ -601,8 +605,33 @@ def alertas(request: Request, offset: int = Query(0, ge=0), estado: str = '',
             LEFT JOIN municipio mun ON mun.id_municipio=e.id_municipio
             LEFT JOIN departamento dep ON dep.id_departamento=mun.id_departamento
             LEFT JOIN usuario_sistema u ON u.id_usuario=a.id_usuario_revisor
+            LEFT JOIN usuario_sistema ur ON ur.id_usuario=a.id_usuario_responsable
             LEFT JOIN unidad_medida um ON um.id_unidad=a.id_unidad_evaluacion''',
             condiciones + rango, {**valores, **limites}, 'fecha DESC,id DESC', offset)
+
+@app.get('/api/alertas/no-evaluables')
+def alertas_no_evaluables(offset: int = Query(0, ge=0), account=Depends(user)):
+    allowed(account, 'supervisor', 'administrador')
+    with db.connection() as conn:
+        return db.rows(conn, '''SELECT ev.id_evaluacion id,ev.id_transaccion operacion,ev.fecha,ev.motivo,
+            r.descripcion regla,tr.codigo tipo,v.placa,e.nombre estacion
+            FROM evaluacion_regla ev JOIN regla r ON r.id_regla=ev.id_regla
+            JOIN tipo_regla tr ON tr.id_tipo_regla=r.id_tipo_regla
+            JOIN transaccion t ON t.id_transaccion=ev.id_transaccion
+            JOIN vehiculo v ON v.id_vehiculo=ev.id_vehiculo
+            JOIN surtidor s ON s.id_surtidor=t.id_surtidor
+            JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
+            ORDER BY ev.fecha DESC,ev.id_evaluacion DESC
+            OFFSET :offset ROWS FETCH NEXT 100 ROWS ONLY''', offset=offset)
+
+@app.get('/api/alertas/responsables')
+def responsables_alertas(account=Depends(user)):
+    allowed(account, 'supervisor', 'administrador')
+    with db.connection() as conn:
+        return db.rows(conn, '''SELECT u.id_usuario,u.username FROM usuario_sistema u
+            JOIN rol r ON r.id_rol=u.id_rol WHERE u.estado='ACTIVO'
+            AND UPPER(r.nombre) IN ('ADMINISTRADOR','AUDITOR','SUPERVISOR')
+            ORDER BY u.username''')
 
 
 @app.get('/api/alertas/{id}/historial')
@@ -656,6 +685,38 @@ def revisar(id: int, data: Revision, account=Depends(user)):
                 estado=data.estado, usuario=account['id'], nota=data.observacion.strip(), id=id)
         conn.commit()
     return {'ok': True}
+
+@app.put('/api/alertas/{id}/responsable')
+def asignar_responsable(id: int, data: ResponsableAlerta, account=Depends(user)):
+    allowed(account, 'supervisor', 'administrador')
+    with db.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute('SELECT id_usuario_responsable FROM alerta WHERE id_alerta=:id FOR UPDATE', id=id)
+            actual = cur.fetchone()
+            if not actual:
+                raise HTTPException(404, 'Alerta no encontrada.')
+            anterior = actual[0]
+            responsable = None
+            if data.id_usuario is not None:
+                candidatos = db.rows(conn, '''SELECT u.id_usuario,u.username FROM usuario_sistema u
+                    JOIN rol r ON r.id_rol=u.id_rol WHERE u.id_usuario=:id AND u.estado='ACTIVO'
+                    AND UPPER(r.nombre) IN ('ADMINISTRADOR','AUDITOR','SUPERVISOR')''', id=data.id_usuario)
+                if not candidatos:
+                    raise HTTPException(422, 'El responsable debe ser una cuenta activa de Administrador, Auditor o Supervisor.')
+                responsable = candidatos[0]
+            nuevo = data.id_usuario
+            if anterior == nuevo:
+                return {'ok': True, 'id_usuario': nuevo,
+                        'username': responsable['username'] if responsable else None}
+            cur.execute('UPDATE alerta SET id_usuario_responsable=:usuario WHERE id_alerta=:id',
+                        usuario=nuevo, id=id)
+            cur.execute('''INSERT INTO auditoria(id_usuario,tabla,operacion,id_registro,valor_anterior,valor_nuevo,fecha_hora)
+                VALUES(:actor,'ALERTA','UPDATE',:registro,:anterior,:nuevo,LOCALTIMESTAMP)''',
+                actor=account['id'], registro=str(id),
+                anterior=f'id_usuario={anterior}' if anterior is not None else 'Sin responsable',
+                nuevo=f'id_usuario={nuevo}' if nuevo is not None else 'Sin responsable')
+        conn.commit()
+    return {'ok': True, 'id_usuario': nuevo, 'username': responsable['username'] if responsable else None}
 
 
 @app.get('/api/dashboard')

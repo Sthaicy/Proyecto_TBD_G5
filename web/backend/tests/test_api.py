@@ -56,6 +56,47 @@ def test_private_routes_require_session(client):
     assert client.get('/api/dashboard').status_code == 401
 
 
+def test_dashboard_analisis_incluye_nueve_indicadores_y_conteos_explicitos(client):
+    role('supervisor')
+    conn = Connection()
+    resultados = [
+        [{'id': 14}],
+        [{'id': 5, 'codigo': 'S-1', 'combustible': 'GASOLINA', 'estado': 'ACTIVO', 'alertas': 0}],
+        [{'despachos': 0, 'observadas': 0}],
+        [], [], [], [], [], [], [], [], [], [], [], [], [],
+    ]
+    with use_connection(conn), patch.object(main.db, 'rows', side_effect=resultados) as rows:
+        response = client.get('/api/dashboard/analisis', params={'dias': 7, 'estacion': 14, 'surtidor': 5})
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert {'propietarios', 'reglas', 'volumen_estaciones', 'inventario', 'actividad',
+            'vehiculos', 'capacidad_doble'} <= data.keys()
+    rules_sql = rows.call_args_list[7].args[1]
+    assert 'COUNT(DISTINCT id_alerta) alertas' in rules_sql
+    assert 'COUNT(DISTINCT id_transaccion) operaciones_principales' in rules_sql
+    assert 'COUNT(DISTINCT ao.id_transaccion) operaciones_vinculadas' in rules_sql
+    assert rows.call_args_list[6].kwargs['anonimo'] == 0
+    assert 'rr.fecha_inicio<=t.fecha_hora' in rows.call_args_list[6].args[1]
+    assert ':estacion IS NULL OR ta.id_estacion=:estacion' in rows.call_args_list[9].args[1]
+    assert 'RANGE BETWEEN NUMTODSINTERVAL(86399.999999999' in rows.call_args_list[12].args[1]
+    assert 'litros_24h>capacidad*2' in rows.call_args_list[12].args[1]
+    assert rows.call_args_list[11].kwargs['anonimo'] == 0
+    assert rows.call_args_list[12].kwargs['anonimo'] == 0
+    assert 'CASE WHEN :anonimo=1' in rows.call_args_list[11].args[1]
+    assert 'CASE WHEN :anonimo=1' in rows.call_args_list[12].args[1]
+    assert '(:estacion IS NULL OR s.id_estacion=:estacion)' not in rows.call_args_list[11].args[1]
+
+    role('analista')
+    with use_connection(conn), patch.object(main.db, 'rows', side_effect=[
+        [{'despachos': 0, 'observadas': 0}], [], [], [], [], [], [], [], [], [], [], [], [],
+    ]) as analyst_rows:
+        response = client.get('/api/dashboard/analisis', params={'dias': 7})
+    assert response.status_code == 200, response.text
+    assert analyst_rows.call_args_list[4].kwargs['anonimo'] == 1
+    assert analyst_rows.call_args_list[9].kwargs['anonimo'] == 1
+    assert analyst_rows.call_args_list[10].kwargs['anonimo'] == 1
+
+
 @pytest.mark.parametrize('ruta', ['/api/dashboard', '/api/dashboard/estaciones',
                                   '/api/dashboard/analisis?estacion=2&surtidor=4'])
 def test_operador_no_consulta_analitica(client, ruta):
@@ -78,7 +119,7 @@ def test_frontend_revalidates_html_and_updated_scripts(client):
     page = client.get('/')
     assert page.status_code == 200
     assert page.headers['Cache-Control'] == 'no-cache'
-    for asset in ('admin.js?v=6', 'operador.js?v=11', 'app.js?v=9'):
+    for asset in ('admin.js?v=6', 'operador.js?v=11', 'mapa.js?v=2', 'app.js?v=11'):
         assert f'src="{asset}"' in page.text
         script = client.get('/' + asset)
         assert script.status_code == 200
@@ -123,6 +164,46 @@ def test_operator_cannot_review_or_view_alerts(client):
     assert client.get('/api/dashboard').status_code == 403
     assert client.post('/api/alertas/1/revision', headers=HEADERS,
         json={'estado': 'CONFIRMADA', 'observacion': 'Prueba'}).status_code == 403
+
+
+def test_alert_follow_up_views_are_restricted_to_review_roles(client):
+    role('operador')
+    with patch.object(main.db, 'connection') as connection:
+        assert client.get('/api/alertas/no-evaluables').status_code == 403
+        assert client.get('/api/alertas/responsables').status_code == 403
+    connection.assert_not_called()
+    role('supervisor')
+    with use_connection(Connection()), patch.object(main.db, 'rows', return_value=[]) as rows:
+        assert client.get('/api/alertas/no-evaluables').status_code == 200
+        assert client.get('/api/alertas/responsables').status_code == 200
+    assert 'FROM evaluacion_regla' in rows.call_args_list[0].args[1]
+    assert 'u.estado=' in rows.call_args_list[1].args[1]
+    assert 'SUPERVISOR' in rows.call_args_list[1].args[1]
+
+
+def test_alert_responsibility_assignment_requires_active_review_role(client):
+    role('supervisor')
+    conn = Connection(value=(None,))
+    with use_connection(conn), patch.object(main.db, 'rows', return_value=[
+        {'id_usuario': 8, 'username': 'auditor.demo'},
+    ]) as rows:
+        response = client.put('/api/alertas/5/responsable', headers=HEADERS, json={'id_usuario': 8})
+    assert response.status_code == 200
+    assert response.json() == {'ok': True, 'id_usuario': 8, 'username': 'auditor.demo'}
+    assert conn.commits == 1
+    assert any('UPDATE alerta SET id_usuario_responsable' in sql for sql in conn.sql)
+    assert any('INSERT INTO auditoria' in sql for sql in conn.sql)
+    assert 'SUPERVISOR' in rows.call_args.args[1]
+
+
+def test_alert_responsibility_rejects_inactive_or_unqualified_accounts(client):
+    role('administrador')
+    conn = Connection(value=(None,))
+    with use_connection(conn), patch.object(main.db, 'rows', return_value=[]):
+        response = client.put('/api/alertas/5/responsable', headers=HEADERS, json={'id_usuario': 8})
+    assert response.status_code == 422
+    assert not any('UPDATE alerta SET id_usuario_responsable' in sql for sql in conn.sql)
+    assert conn.commits == 0 and conn.rollbacks == 1
 
 
 def test_admin_catalog_filters_and_role(client):

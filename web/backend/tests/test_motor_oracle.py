@@ -90,6 +90,7 @@ def test_flujo_administrador_tres_estaciones_y_auditor(oracle):
     assert {r['id'] for r in operations.json()}==set(txs)
     assert operations.json()[0]['valor_observado']==110
     assert operations.json()[0]['valor_umbral_aplicado']==100
+    assert alert['nivel']=='BAJA'
     with conn.cursor() as cur:
         count=cur.var(oracledb.NUMBER)
         cur.callproc('evaluar_alertas_venta',[txs[-1],count])
@@ -124,6 +125,16 @@ def test_calculos_sql_y_vigencias(oracle):
             cur.callproc('evaluar_alertas_venta',[tx,count])
             cur.execute('SELECT valor_observado,valor_umbral_aplicado FROM alerta WHERE id_regla=:id AND id_transaccion=:tx',id=rule,tx=tx)
             assert cur.fetchone()==(observado,umbral),codigo
+        expected_levels={100:'BAJA',90:'MEDIA',80:'ALTA',70:'CRITICA'}
+        for threshold,level in expected_levels.items():
+            cur.execute('''INSERT INTO regla(id_tipo_regla,id_tipo_periodo,id_tipo_vehiculo,valor_limite,tipo_limite,
+                accion,vigente_desde,estado) VALUES((SELECT id_tipo_regla FROM tipo_regla WHERE codigo='LIMITE_VOLUMEN'),
+                :periodo,:categoria,:threshold,'INDIVIDUAL','GENERAR_ALERTA',CURRENT_DATE-1,'ACTIVA') RETURNING id_regla INTO :new''',
+                periodo=oracle['periodo'],categoria=oracle['categoria'],threshold=threshold,new=out)
+            rule=out.getvalue()[0]
+            cur.callproc('evaluar_alertas_venta',[tx,count])
+            assert scalar(conn,'SELECT nivel FROM alerta WHERE id_regla=:id AND id_transaccion=:tx',
+                          id=rule,tx=tx)==level
         # A rule starting after the sale cannot evaluate it.
         cur.execute('''INSERT INTO regla(id_tipo_regla,id_tipo_periodo,id_tipo_vehiculo,valor_limite,tipo_limite,
             accion,vigente_desde) VALUES((SELECT id_tipo_regla FROM tipo_regla WHERE codigo='LIMITE_VOLUMEN'),
@@ -134,6 +145,31 @@ def test_calculos_sql_y_vigencias(oracle):
         assert scalar(conn,'SELECT COUNT(*) FROM alerta WHERE id_regla=:id',id=future)==0
     conn.rollback()
     assert scalar(conn,'SELECT COUNT(*) FROM alerta WHERE id_transaccion=:id',id=tx)==1
+
+
+def test_missing_geographic_reference_is_recorded_separately(oracle):
+    conn=oracle['conn']; tx=oracle['txs'][-1]; previous=oracle['txs'][-2]
+    with conn.cursor() as cur:
+        current_station=scalar(conn,'SELECT id_estacion FROM surtidor s JOIN transaccion t ON t.id_surtidor=s.id_surtidor WHERE t.id_transaccion=:id',id=tx)
+        previous_municipality=scalar(conn,'''SELECT e.id_municipio FROM transaccion t
+            JOIN surtidor s ON s.id_surtidor=t.id_surtidor JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
+            WHERE t.id_transaccion=:id''',id=previous)
+        destination=scalar(conn,'SELECT MIN(id_municipio) FROM municipio WHERE id_municipio<>:id',id=previous_municipality)
+        cur.execute('UPDATE estacion_servicio SET id_municipio=:destino WHERE id_estacion=:estacion',
+                    destino=destination,estacion=current_station)
+        cur.execute('DELETE FROM tiempo_viaje WHERE id_origen=:origen AND id_destino=:destino',
+                    origen=previous_municipality,destino=destination)
+        out=cur.var(oracledb.NUMBER); count=cur.var(oracledb.NUMBER)
+        cur.execute('''INSERT INTO regla(id_tipo_regla,id_tipo_periodo,id_tipo_vehiculo,valor_limite,tipo_limite,
+            accion,vigente_desde,estado) VALUES((SELECT id_tipo_regla FROM tipo_regla WHERE codigo='GEOLOCALIZACION'),
+            :periodo,:categoria,1,'INDIVIDUAL','GENERAR_ALERTA',CURRENT_DATE-1,'ACTIVA') RETURNING id_regla INTO :new''',
+            periodo=oracle['periodo'],categoria=oracle['categoria'],new=out)
+        rule=out.getvalue()[0]
+        cur.callproc('evaluar_alertas_venta',[tx,count])
+        reason=scalar(conn,'SELECT motivo FROM evaluacion_regla WHERE id_regla=:id AND id_transaccion=:tx',
+                      id=rule,tx=tx)
+        assert 'tiempo de viaje' in reason
+    conn.rollback()
 
 
 def test_concentracion_geografia_y_datos_futuros(oracle):
