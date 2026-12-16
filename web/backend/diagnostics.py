@@ -21,7 +21,7 @@ def describe_error(exc):
     elif full_code in ('ORA-06550', 'ORA-04063', 'ORA-04043', 'ORA-06508'):
         hint = 'Falta instalar o compilar el motor/procedimientos Oracle. Revisa los scripts SQL 02 y 03 y USER_ERRORS.'
     elif full_code in ('ORA-00942', 'ORA-01031'):
-        hint = 'Faltan permisos o tablas del esquema: revisa los permisos de FUEL_WEB sobre FUEL_APP.'
+        hint = 'Faltan permisos o tablas del esquema: revisa los permisos de FUEL_WEB sobre FUEL_APP. Para indicadores, aplica sql/actualizar_infraestructura.sql.'
     elif full_code in ('DPY-6001', 'ORA-12514'):
         hint = 'El servicio Oracle no está disponible: comprueba FREEPDB1 y que esté abierto.'
     else:

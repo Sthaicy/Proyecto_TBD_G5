@@ -1,0 +1,10 @@
+[Unit]
+Description=Respaldo Oracle diario, 21:00 UTC-4
+
+[Timer]
+OnCalendar=*-*-* 21:00:00 America/La_Paz
+Persistent=false
+Unit=fuel-backup.service
+
+[Install]
+WantedBy=timers.target

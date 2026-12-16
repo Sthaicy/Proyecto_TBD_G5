@@ -45,4 +45,12 @@ GRANT EXECUTE ON FUEL_APP.evaluar_alertas_venta TO FUEL_WEB;
 GRANT EXECUTE ON FUEL_APP.validar_parametros_alerta TO FUEL_WEB;
 GRANT EXECUTE ON FUEL_APP.cambiar_estado_usuario_web TO FUEL_WEB;
 GRANT SELECT ON FUEL_APP.alerta_operacion TO FUEL_WEB;
+-- La instalacion inicial puede preceder a la migracion de indicadores.
+BEGIN
+ FOR v IN (SELECT view_name FROM all_views WHERE owner='FUEL_APP' AND view_name IN
+   ('V_DESPACHO_ESTACION','V_MOVIMIENTO_TANQUE','V_BALANCE_TANQUE','V_CONCILIACION_TANQUE')) LOOP
+  EXECUTE IMMEDIATE 'GRANT SELECT ON FUEL_APP.'||v.view_name||' TO FUEL_WEB';
+ END LOOP;
+END;
+/
 PROMPT Permisos de FUEL_WEB actualizados.

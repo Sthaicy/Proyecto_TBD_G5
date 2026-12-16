@@ -3,9 +3,16 @@
 Sistema de control y monitoreo de combustible con Oracle Free 26ai, backend
 FastAPI e interfaz web. Integrantes: Alba Arrosquipa, Sthaicy Bustamante y Rogelio Cortez.
 
+## Infraestructura e indicadores de estaciones
+
+La instalación `sql/actualizar_infraestructura.sql` agrega vistas y permisos **sin borrar datos**.
+El dashboard incorpora volumen, balance y actividad por día/hora con filtros independientes.
+Los scripts preparan restauración aislada, monitoreo, respaldo programado/copia externa y
+verificación de persistencia. Su ejecución y evidencias de Azure se completan en la VM.
+
 ## Ruta única para actualizar Azure
 
-Sigue [Reemplazar datos y demostrar el flujo](documentacion/flujo_alertas.md).
+El reemplazo se ejecuta mediante `sql/actualizar_base.sql`, previa copia de respaldo.
 El proceso **borra los datos operativos anteriores** y conserva estas cuatro
 cuentas, sus contraseñas y roles:
 
@@ -78,18 +85,26 @@ y `web/.env` al backend: sus claves tienen propósitos distintos.
 
 Administrador: usuarios, estaciones, reglas, precios y auditoría. Operario:
 cotización y registro de ventas en su estación asignada. Auditor: alertas,
-evidencias y revisiones. Analista: consultas e indicadores. Alertas y dashboard
-se actualizan cada cinco segundos mientras la pestaña está visible.
+evidencias y revisiones. Analista: consultas e indicadores. La consulta de alertas
+se actualiza cada cinco segundos y el dashboard como máximo una vez por minuto
+mientras la pestaña está visible.
 
 ```bash
 pip install pytest httpx
-PYTHONDONTWRITEBYTECODE=1 python -m pytest web/backend/tests -q -p no:cacheprovider
+PYTHONDONTWRITEBYTECODE=1 python -m pytest tests web/backend/tests -q -p no:cacheprovider
+```
+
+Las pruebas de infraestructura pueden ejecutarse sin Oracle:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python -m pytest tests -q -p no:cacheprovider
+node tests/test_indicadores_ui.cjs
 ```
 
 Las pruebas Oracle son opt-in, exclusivamente en esquemas locales temporales
 TBD_MT_/TBD_MW_. Nunca deben apuntar a Azure ni a FUEL_APP compartido.
-Consulta [Modelo y reglas](documentacion/revision_modelo.md) para la semántica de
-las alertas y [Despliegue Azure](deploy/README.md) para publicar la web.
+Consulta [Dashboard de estaciones](documentacion/dashboard-estaciones.md) y
+[Despliegue Azure](deploy/README.md) para la documentación técnica compartida.
 
 Con Oracle local ya encendido, el ejecutor crea y retira sus propios esquemas
 de prueba (requiere acceso a Docker):

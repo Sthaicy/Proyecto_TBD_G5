@@ -1,0 +1,6 @@
+{
+  "contenedor": "fuel-oracle-oficial",
+  "directorio": "/var/backups/fuel-oracle",
+  "retencion_dias": 14,
+  "destino_ssh": ""
+}

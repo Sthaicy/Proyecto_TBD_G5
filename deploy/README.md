@@ -2,7 +2,8 @@
 
 La misma VM aloja Oracle, backend/frontend y Caddy (HTTPS). No requiere una VM
 adicional. Usa la base compartida existente: los cambios de la demo son reales.
-Para sustituir datos utiliza primero documentacion/flujo_alertas.md; estos pasos actualizan solo la web.
+Estos pasos actualizan solo la web. El reemplazo de datos mediante
+`sql/actualizar_base.sql` es una operación distinta que requiere respaldo previo.
 La aplicación local y sus túneles pueden seguir usándose como antes.
 
 ## 1. Preparar DNS y puertos en Azure
@@ -93,8 +94,8 @@ que ya configuraste. El primer /api/me 401 antes del login es normal.
 - Si probarás activar/desactivar cuentas, verifica que sql/02_logica_negocio.sql
   ya esté instalado y VALID. Reactiva la cuenta al terminar.
 - Instala `sql/02_logica_negocio.sql` y prueba las alertas calculadas con el
-  [flujo administrador → operador → auditor](../documentacion/flujo_alertas.md).
-  Alertas y dashboard consultan los cambios cada cinco segundos.
+  flujo administrador → operador → auditor, con una regla vigente y ventas de prueba.
+  Alertas consultan cada cinco segundos; dashboard, como máximo una vez por minuto.
 - Revisa CPU/RAM/espacio durante la prueba: docker stats --no-stream, free -h, df -h.
 - Ajusta el apagado automático para que no interrumpa la presentación.
 
@@ -115,3 +116,18 @@ sudo docker compose -f docker-compose.yml -f compose.azure.yml start backend pro
 Para apagar todo al terminar, detén después Oracle con docker compose stop oracle
 y detén/desasigna la VM desde Azure. No utilices down -v ni borres los volúmenes.
 Puedes retirar las reglas 80/443 si ya no necesitas acceso público.
+
+## Operación y evidencias
+
+Antes de publicar esta versión ejecutar `sql/actualizar_infraestructura.sql` como
+FUEL_APP: instala las vistas/permisos de indicadores sin reemplazar los datos.
+Los ejecutores administrativos están en `scripts/operacion_oracle.py`,
+`scripts/instalar_operacion.py` y `scripts/monitorear_infraestructura.py`;
+cada uno dispone de ayuda mediante `--help`.
+Comprobar `healthy` de backend antes del proxy; si se inicia con `--no-deps`, revisar
+explícitamente ambos estados. No declarar HTTPS disponible antes de la prueba externa.
+
+El ejecutor `sudo bash scripts/publicar_web.sh` reúne validación de configuración,
+construcción, espera del healthcheck del backend y comprobación HTTPS. Usarlo solo
+cuando DNS, NSG y la migración de indicadores estén listos. No inicia ni recrea Oracle.
+El healthcheck del backend comprueba acceso a las vistas nuevas, no solo al listener.

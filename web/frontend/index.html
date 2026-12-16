@@ -13,6 +13,7 @@
   <script defer src="charts.js"></script>
   <script defer src="admin.js?v=5"></script>
   <script defer src="operador.js?v=7"></script>
+  <script defer src="indicadores-estaciones.js?v=1"></script>
   <script defer src="app.js?v=6"></script>
 </head>
 <body>
@@ -77,6 +78,29 @@
             <p id="resumen-perfil" class="muted"></p>
           </div>
           <div class="cards" id="totales"></div>
+          <article class="card" aria-labelledby="ie-titulo">
+            <h2 id="ie-titulo">Operación e inventario de estaciones</h2>
+            <form id="ie-filtros" class="fields">
+              <label>Desde<input id="ie-desde" type="date"></label>
+              <label>Hasta (día incluido)<input id="ie-hasta" type="date"></label>
+              <label>Estación<select id="ie-estacion"><option value="">Todos</option></select></label>
+              <label>Combustible<select id="ie-combustible"><option value="">Todos</option></select></label>
+              <button type="submit">Consultar indicadores</button>
+            </form>
+            <p id="ie-estado" role="status"></p>
+            <div id="ie-resultados" hidden>
+              <h3>1. Volumen despachado por estación y período</h3><div id="ie-volumen"></div>
+              <h3>2. Recibido, vendido y saldo estimado</h3>
+              <p class="muted">Saldo al corte = apertura + inicial incorporado en el período + recibido − vendido + ajustes. No se mezclan combustibles ni unidades.</p>
+              <div id="ie-balance"></div>
+              <details><summary>Detalle y control de capacidad por tanque</summary><div id="ie-tanques"></div></details>
+              <details><summary>Conciliación con la última medición del período</summary>
+                <p class="muted">Se compara el saldo teórico con la lectura física en el mismo instante. Una medición antigua no representa el stock físico actual.</p><div id="ie-conciliacion"></div>
+              </details>
+              <h3>3. Días y horarios de mayor actividad · hasta 100 franjas</h3><div id="ie-actividad"></div>
+              <p class="muted">Adquisiciones y existencias de laboratorio. El saldo teórico no sustituye una medición física ni bloquea automáticamente el despacho.</p>
+            </div>
+          </article>
           <article id="territorio" class="card territorio">
             <div class="map-heading"><h2>Estaciones de Bolivia</h2><div>
               <button id="centrar-mapa" type="button">Centrar Bolivia</button>

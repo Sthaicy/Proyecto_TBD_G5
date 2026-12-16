@@ -1,0 +1,19 @@
+[Unit]
+Description=Monitoreo nativo de infraestructura y Docker
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 "/opt/fuel-operacion/monitorear_infraestructura.py" --continuo --intervalo 15 --ruta "@DATA@"
+Restart=on-failure
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=fuel-monitor
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+
+[Install]
+WantedBy=multi-user.target

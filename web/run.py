@@ -25,6 +25,8 @@ def main():
                 db.rows(conn, 'SELECT id_transaccion FROM transaccion WHERE 1=0')
                 db.rows(conn, 'SELECT id_alerta FROM alerta WHERE 1=0')
                 db.rows(conn, 'SELECT id_alerta FROM alerta_operacion WHERE 1=0')
+                db.rows(conn, 'SELECT id_transaccion FROM v_despacho_estacion WHERE 1=0')
+                db.rows(conn, 'SELECT id_tanque FROM v_movimiento_tanque WHERE 1=0')
                 motor = db.rows(conn, """SELECT status FROM all_objects
                     WHERE owner=:owner AND object_name='EVALUAR_ALERTAS_VENTA'
                     AND object_type='PROCEDURE'""", owner=os.getenv('DB_SCHEMA', 'FUEL_APP').upper())
