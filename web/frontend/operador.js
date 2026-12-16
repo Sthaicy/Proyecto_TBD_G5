@@ -137,6 +137,11 @@ function actualizarMonto() {
         li.textContent = `${tarifa}: ${formato.format(tramo.cantidad)} ${resultado.unidad} × ${formatoPrecio.format(tramo.precio_bs)} Bs = ${formatoBs.format(tramo.monto_bs)} Bs`;
         return li;
       }));
+      if (resultado.limite_subvencionado !== null && resultado.limite_subvencionado !== undefined) {
+        const cupo = document.createElement('li');
+        cupo.textContent = `Cupo subvencionado: ${formato.format(resultado.consumido_subvencionado)} L consumidos de ${formato.format(resultado.limite_subvencionado)} L; disponible ${formato.format(resultado.disponible_subvencionado)} L.`;
+        tramos.append(cupo);
+      }
       tramos.hidden = false;
       boton.disabled = false;
     } catch (error) {
@@ -162,7 +167,12 @@ async function registrarDespacho() {
     const estado = el('resultado-despacho');
     estado.dataset.aviso = 'false';
     el('fecha-despacho').value = fechaVisible(resultado.fecha);
-    estado.textContent = `Despacho ${resultado.id} guardado. Total: ${formatoBs.format(resultado.monto_bs)} Bs. Alertas generadas: ${resultado.alertas_generadas ?? 0}.`;
+    const capacidad = resultado.alerta_capacidad
+      ? 'Exceso de capacidad aceptado y marcado para fiscalización.'
+      : resultado.exceso_capacidad
+        ? 'Exceso de capacidad aceptado, pero la regla activa no generó alerta de fiscalización.'
+        : '';
+    estado.textContent = `Despacho ${resultado.id} aceptado y despachado. ${capacidad} Total: ${formatoBs.format(resultado.monto_bs)} Bs. Alertas generadas: ${resultado.alertas_generadas ?? 0}.`;
     el('registro').elements.cantidad.value = '';
     actualizarMonto();
   } catch (error) {
@@ -176,7 +186,7 @@ async function registrarDespacho() {
     }
     const estado = el('resultado-despacho');
     estado.dataset.aviso = 'true';
-    estado.textContent = error.message;
+    estado.textContent = `Intento rechazado: ${error.message}`;
     cotizacionDespacho = null;
     el('registro').querySelector('[type="submit"]').disabled = true;
   } finally {

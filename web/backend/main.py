@@ -15,7 +15,7 @@ from fastapi import Path as PathParameter
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
-from . import db
+from . import auth_events, db
 from .admin import fechas, filtros, listar, router as admin_router
 from .dashboard_mapa import router as mapa_router
 from .filtros_ui import opciones_filtros
@@ -23,7 +23,7 @@ from .diagnostics import describe_error
 from .operador import ALCANCE, PLACA, coincide, normalizar_placa, router as operador_router
 from .reglas_despacho import evaluar
 from .tarifas_despacho import cotizar
-from .security import ROLES, TRANSITIONS, hash_password, verify_password
+from .security import TRANSITIONS, hash_password, rol_aplicacion, verify_password
 
 log = logging.getLogger('fuel')
 sessions = {}
@@ -117,17 +117,18 @@ def user(request: Request):
             raise HTTPException(401, 'Inicia sesión nuevamente.')
     with db.connection() as conn:
         found = db.rows(conn, USER_SQL, id=session[0])
-    if not found or found[0]['rol_bd'] not in ROLES:
+    if not found or rol_aplicacion(found[0]['rol_bd']) is None:
         raise HTTPException(403, 'Cuenta inactiva o rol no habilitado.')
     account = found[0]
-    account['rol'] = ROLES[account.pop('rol_bd')]
+    account['rol'] = rol_aplicacion(account.pop('rol_bd'))
     if account['rol'] == 'operador' and account['estacion'] is None:
         raise HTTPException(403, 'El operador necesita una estación asignada.')
     return account
 
 
 def allowed(account, *roles):
-    if account['rol'] not in roles:
+    rol = rol_aplicacion(account.get('rol')) or account.get('rol')
+    if rol not in roles:
         raise HTTPException(403, 'Tu rol no permite esta operación.')
 
 
@@ -141,7 +142,9 @@ def health():
 @app.post('/api/login')
 def login(data: Login, request: Request, response: Response):
     address = request.client.host
+    username = data.usuario.strip().lower()
     now = time.time()
+    rate_limited = False
     with lock:
         login_version = session_version
         for key in list(attempts):
@@ -149,15 +152,22 @@ def login(data: Login, request: Request, response: Response):
                 attempts.pop(key)
         count, until = attempts.get(address, (0, now + 300))
         if count >= 10:
-            raise HTTPException(429, 'Demasiados intentos. Espera cinco minutos.')
-        attempts[address] = (count + 1, until)
+            rate_limited = True
+        else:
+            attempts[address] = (count + 1, until)
+    if rate_limited:
+        auth_events.record('LOGIN_FAILURE', username, address=address,
+                           user_agent=request.headers.get('user-agent'))
+        raise HTTPException(429, 'Demasiados intentos. Espera cinco minutos.')
     with db.connection() as conn:
-        found = db.rows(conn, '''SELECT u.id_usuario id,u.password_hash,r.nombre rol_bd
+        found = db.rows(conn, '''SELECT u.id_usuario id,u.username,u.password_hash,r.nombre rol_bd
             FROM usuario_sistema u JOIN rol r ON r.id_rol=u.id_rol
-            WHERE LOWER(u.username)=:username AND u.estado='ACTIVO' ''', username=data.usuario.strip().lower())
+            WHERE LOWER(u.username)=:username AND u.estado='ACTIVO' ''', username=username)
     account = found[0] if len(found) == 1 else None
     valid = verify_password(data.clave, account['password_hash'] if account else dummy_hash)
-    if not valid or not account or account['rol_bd'] not in ROLES:
+    if not valid or not account or rol_aplicacion(account['rol_bd']) is None:
+        auth_events.record('LOGIN_FAILURE', username, address=address,
+                           user_agent=request.headers.get('user-agent'))
         raise HTTPException(401, 'Usuario o contraseña incorrectos.')
     token = secrets.token_urlsafe(32)
     with lock:
@@ -170,7 +180,9 @@ def login(data: Login, request: Request, response: Response):
         if len(sessions) >= 1000:
             raise HTTPException(503, 'Hay demasiadas sesiones activas.')
         sessions.pop(request.cookies.get('fuel_session'), None)
-        sessions[token] = (account['id'], now + 8 * 3600)
+        auth_events.record('LOGIN_SUCCESS', account['username'], account['id'], address,
+                           request.headers.get('user-agent'))
+        sessions[token] = (account['id'], now + 8 * 3600, account['username'])
     response.set_cookie('fuel_session', token, httponly=True, secure=secure_cookie,
                         samesite='strict', max_age=8 * 3600)
     return {'ok': True}
@@ -178,8 +190,14 @@ def login(data: Login, request: Request, response: Response):
 
 @app.post('/api/logout')
 def logout(request: Request, response: Response):
+    token = request.cookies.get('fuel_session', '')
     with lock:
-        sessions.pop(request.cookies.get('fuel_session'), None)
+        session = sessions.get(token)
+        if session:
+            auth_events.record('LOGOUT', session[2] if len(session) > 2 else None,
+                               session[0], request.client.host,
+                               request.headers.get('user-agent'))
+            sessions.pop(token, None)
     response.delete_cookie('fuel_session')
     return {'ok': True}
 
@@ -417,6 +435,9 @@ def cotizacion_carga(data: Carga, account=Depends(user)):
 @app.post('/api/cargas', status_code=201)
 def registrar(data: Carga, account=Depends(user)):
     allowed(account, 'operador')
+    usuario_id = account.get('id')
+    if not isinstance(usuario_id, int):
+        raise HTTPException(401, 'No se pudo identificar al operador autenticado.')
     with db.connection() as conn:
         # The database validates the pump/fuel context again when inserting.
         with conn.cursor() as cur:
@@ -430,12 +451,17 @@ def registrar(data: Carga, account=Depends(user)):
             ctx, resultado = cotizar(conn, data, account['estacion'])
             if data.cotizacion != resultado['cotizacion']:
                 raise HTTPException(409, 'El cobro requiere una cotización vigente. Vuelve a calcular antes de confirmar.')
+            capacidad = ctx.get('capacidad')
+            exceso_capacidad = (
+                ctx.get('unidad') == 'L' and capacidad is not None
+                and data.cantidad > Decimal(str(capacidad))
+            )
             out = cur.var(oracledb.NUMBER)
             fecha = cur.var(oracledb.DB_TYPE_TIMESTAMP)
             cur.execute('''INSERT INTO transaccion(id_surtidor,id_persona,id_usuario,tipo_transaccion,fecha_hora,estado,estado_despacho)
                 VALUES(:surtidor,:persona,:usuario,'CARGA_VEHICULAR',LOCALTIMESTAMP,'APROBADA','DESPACHADA')
                 RETURNING id_transaccion,fecha_hora INTO :nuevo,:fecha''',
-                surtidor=data.surtidor, persona=ctx['persona'], usuario=account['id'], nuevo=out, fecha=fecha)
+                surtidor=data.surtidor, persona=ctx['persona'], usuario=usuario_id, nuevo=out, fecha=fecha)
             tx = int(out.getvalue()[0])
             fecha_registrada = fecha.getvalue()[0]
             beneficio = ctx['beneficio'] if any(t['codigo']=='SUBVENCIONADO' for t in resultado['tramos']) else None
@@ -448,9 +474,18 @@ def registrar(data: Carga, account=Depends(user)):
                     tx=tx, comb=ctx['combustible'], tarifa=tramo['tarifa'], precio=tramo['precio'],
                     regla=resultado['regla'], cantidad=tramo['cantidad'], unitario=tramo['precio_bs'], monto=tramo['monto_bs'])
             alertas_generadas = evaluar(cur, tx)
+            alerta_capacidad = False
+            if exceso_capacidad:
+                alertas_capacidad = db.rows(conn, '''SELECT COUNT(*) total
+                    FROM alerta a JOIN regla r ON r.id_regla=a.id_regla
+                    JOIN tipo_regla tr ON tr.id_tipo_regla=r.id_tipo_regla
+                    WHERE a.id_transaccion=:tx AND tr.codigo='CAPACIDAD_TANQUE' ''', tx=tx)
+                alerta_capacidad = bool(alertas_capacidad and alertas_capacidad[0]['total'])
         conn.commit()  # Deferred subtype FKs are checked here. Never commit a partial load.
     return {'id': tx, 'monto_bs': resultado['total_bs'], 'fecha': fecha_registrada,
-            'alertas_generadas': alertas_generadas}
+            'alertas_generadas': alertas_generadas, 'aceptado': True,
+            'estado_despacho': 'DESPACHADA', 'exceso_capacidad': exceso_capacidad,
+            'alerta_capacidad': alerta_capacidad}
 
 
 @app.get('/api/alertas')

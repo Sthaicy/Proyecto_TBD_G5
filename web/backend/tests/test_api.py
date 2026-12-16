@@ -41,6 +41,15 @@ def test_short_password_rejected():
         security.hash_password('short')
 
 
+@pytest.mark.parametrize('nombre,esperado', [
+    ('OPERADOR_ESTACION', 'operador'),
+    ('operador-estacion', 'operador'),
+    ('OPERADOR', 'operador'),
+])
+def test_database_operator_role_aliases(nombre, esperado):
+    assert security.rol_aplicacion(nombre) == esperado
+
+
 def test_private_routes_require_session(client):
     assert client.get('/api/cargas').status_code == 401
     assert client.get('/api/catalogos').status_code == 401
@@ -69,7 +78,7 @@ def test_frontend_revalidates_html_and_updated_scripts(client):
     page = client.get('/')
     assert page.status_code == 200
     assert page.headers['Cache-Control'] == 'no-cache'
-    for asset in ('admin.js?v=5', 'operador.js?v=7', 'app.js?v=6'):
+    for asset in ('admin.js?v=5', 'operador.js?v=10', 'app.js?v=8'):
         assert f'src="{asset}"' in page.text
         script = client.get('/' + asset)
         assert script.status_code == 200
@@ -209,6 +218,7 @@ class Cursor:
         return Output(value)
     def execute(self, sql, *args, **kwargs):
         self.conn.sql.append(sql)
+        self.conn.calls.append((sql, kwargs))
         if self.conn.fail_detail and sql.startswith('INSERT INTO detalle'):
             raise RuntimeError('detail failure')
     def callproc(self, name, parameters):
@@ -223,10 +233,11 @@ class Connection:
         self.value, self.fail_detail = value, fail_detail
         self.procedure_error = procedure_error
         self.procedures = []
-        self.sql = []; self.commits = 0; self.rollbacks = 0
+        self.sql = []; self.calls = []; self.commits = 0; self.rollbacks = 0
     def cursor(self): return Cursor(self)
     def commit(self): self.commits += 1
     def rollback(self): self.rollbacks += 1
+    def close(self): pass
 
 
 def use_connection(conn):
@@ -379,6 +390,8 @@ def test_registration_is_single_transaction(client):
     assert len(inserts) == 3
     assert 'carga_vehicular' in inserts[1]
     assert 'LOCALTIMESTAMP' in inserts[0]
+    transaction_call = next(call for call in conn.calls if call[0].startswith('INSERT INTO transaccion'))
+    assert transaction_call[1]['usuario'] == 7
 
 
 def test_dispatch_over_capacity_can_be_quoted_and_saved(client):
@@ -387,7 +400,7 @@ def test_dispatch_over_capacity_can_be_quoted_and_saved(client):
     precio = {'codigo': 'INTERNACIONAL', 'id': 1, 'tarifa': 1, 'precio_bs': 5}
     datos = {'vehiculo': 1, 'surtidor': 1, 'cantidad': '20.01'}
     with use_connection(conn), patch.object(main.db, 'rows', side_effect=[
-        [contexto], [precio], [contexto], [precio]
+        [contexto], [precio], [contexto], [precio], [{'total': 1}]
     ]), patch.object(main, 'evaluar', return_value=1):
         cotizacion = client.post('/api/cargas/cotizacion', headers=HEADERS, json=datos)
         assert cotizacion.status_code == 200
@@ -396,6 +409,10 @@ def test_dispatch_over_capacity_can_be_quoted_and_saved(client):
             json={**datos, 'cotizacion': cotizacion.json()['cotizacion']})
     assert response.status_code == 201
     assert response.json()['alertas_generadas'] == 1
+    assert response.json()['aceptado'] is True
+    assert response.json()['estado_despacho'] == 'DESPACHADA'
+    assert response.json()['exceso_capacidad'] is True
+    assert response.json()['alerta_capacidad'] is True
     assert conn.commits == 1
 
 
@@ -417,7 +434,7 @@ def test_dispatch_rejects_client_timestamp(client):
 
 
 def test_operator_can_register_new_vehicle_with_ruat(client):
-    role('operador'); conn = Connection()
+    role('operador', station=14); conn = Connection()
     datos = dict(placa='AB-12', marca=1, categoria=2, uso=3, combustible=4, modelo='Modelo',
         anio=2026, capacidad='45.00', chasis='CH1', motor='MO1', ci='789456', nombres='Ana',
         apellidos='Prueba', inscripcion='RUAT-1')
@@ -428,6 +445,22 @@ def test_operator_can_register_new_vehicle_with_ruat(client):
     assert conn.commits == 1
 
 
+@pytest.mark.parametrize('ruta', ['/api/operador/alta-vehiculo/opciones', '/api/operador/alta-vehiculo'])
+def test_administrator_and_operator_can_access_vehicle_registration(client, ruta):
+    role('operador', station=14)
+    with patch.object(main.db, 'connection') as connection:
+        if ruta.endswith('opciones'):
+            with patch.object(main.db, 'rows', return_value=[]):
+                response = client.get(ruta)
+        else:
+            datos = dict(placa='AB-12', marca=1, categoria=2, uso=3, combustible=4, modelo='Modelo',
+                         anio=2026, capacidad='45.00', chasis='CH1', motor='MO1', ci='789456',
+                         nombres='Ana', apellidos='Prueba', inscripcion='RUAT-1')
+            with patch.object(main.db, 'rows', return_value=[]):
+                response = client.post(ruta, json=datos, headers=HEADERS)
+    assert response.status_code == (200 if ruta.endswith('opciones') else 409)
+
+
 def test_operator_plate_lookup_only_uses_assigned_station(client):
     role('operador', station=14)
     with use_connection(Connection()), patch.object(main.db, 'rows', return_value=[]) as rows:
@@ -435,6 +468,16 @@ def test_operator_plate_lookup_only_uses_assigned_station(client):
     assert response.json() == []
     assert rows.call_args.kwargs == {'prefijo': 'A1\\%%', 'estacion': 14}
     assert 's.id_estacion=:estacion' in rows.call_args.args[1]
+
+
+@pytest.mark.parametrize('rol_bd', ['OPERADOR_ESTACION', 'OPERADOR'])
+def test_operator_role_database_alias_can_search(client, rol_bd):
+    main.app.dependency_overrides[main.user] = lambda: {
+        'id': 7, 'rol': rol_bd, 'estacion': 14, 'usuario': 'operador.cbba'
+    }
+    with use_connection(Connection()), patch.object(main.db, 'rows', return_value=[]):
+        response = client.get('/api/operador/placas', params={'q': 'AB12'})
+    assert response.status_code == 200
 
 
 def test_operator_draft_returns_station_offers_and_denies_other_roles(client):
@@ -535,19 +578,56 @@ def test_revision_commits_reviewer_and_state(client):
 def test_login_and_revocation(client):
     encoded = security.hash_password('Strong-password-123')
     conn = Connection()
-    with use_connection(conn), patch.object(main.db, 'rows', return_value=[{'id': 7, 'rol_bd': 'AUDITOR', 'password_hash': encoded}]):
+    with use_connection(conn), patch.object(main.db, 'rows', return_value=[
+        {'id': 7, 'username': 'auditor', 'rol_bd': 'AUDITOR', 'password_hash': encoded}
+    ]), patch.object(main.auth_events, 'record') as record:
         response = client.post('/api/login', headers=HEADERS,
             json={'usuario': 'auditor', 'clave': 'Strong-password-123'})
-    assert response.status_code == 200 and 'HttpOnly' in response.headers['set-cookie']
-    assert len(main.sessions) == 1
-    assert client.post('/api/logout', headers=HEADERS).status_code == 200
+        assert response.status_code == 200 and 'HttpOnly' in response.headers['set-cookie']
+        assert len(main.sessions) == 1
+        assert client.post('/api/logout', headers=HEADERS).status_code == 200
+    assert record.call_args_list[0].args[:3] == ('LOGIN_SUCCESS', 'auditor', 7)
+    assert record.call_args_list[1].args[:3] == ('LOGOUT', 'auditor', 7)
     assert not main.sessions
 
 
 def test_login_throttling(client):
     main.attempts['testclient'] = (10, time.time() + 300)
-    assert client.post('/api/login', headers=HEADERS,
-        json={'usuario': 'unknown', 'clave': 'wrong'}).status_code == 429
+    with patch.object(main.auth_events, 'record') as record:
+        assert client.post('/api/login', headers=HEADERS,
+            json={'usuario': 'unknown', 'clave': 'wrong'}).status_code == 429
+    assert record.call_args.args[:2] == ('LOGIN_FAILURE', 'unknown')
+
+
+def test_access_event_uses_a_fresh_connection_not_the_pool(monkeypatch):
+    conn = Connection()
+    monkeypatch.setenv('DB_USER', 'FUEL_WEB')
+    monkeypatch.setenv('DB_PASSWORD', 'test-password')
+    monkeypatch.setenv('DB_SCHEMA', 'FUEL_APP')
+    monkeypatch.setenv('DB_DSN', 'localhost/FREEPDB1')
+    with patch.object(main.auth_events.oracledb, 'connect', return_value=conn) as connect, \
+         patch.object(main.db, 'connection') as pooled:
+        main.auth_events.record('LOGIN_SUCCESS', 'operador.cbba', 7, '127.0.0.1', 'test-agent')
+    connect.assert_called_once_with(user='FUEL_WEB', password='test-password',
+                                    dsn='localhost/FREEPDB1', tcp_connect_timeout=10)
+    pooled.assert_not_called()
+    assert conn.commits == 1 and conn.rollbacks == 0
+    assert 'INSERT INTO FUEL_APP.auth_access_log' in conn.calls[1][0]
+    assert conn.calls[1][1] == {
+        'event': 'LOGIN_SUCCESS', 'username': 'operador.cbba', 'user_id': 7,
+        'address': '127.0.0.1', 'user_agent': 'test-agent',
+    }
+
+
+def test_invalid_login_is_persisted_without_logging_password(client):
+    with use_connection(Connection()), patch.object(main.db, 'rows', return_value=[]), \
+         patch.object(main, 'verify_password', return_value=False), \
+         patch.object(main.auth_events, 'record') as record:
+        response = client.post('/api/login', headers=HEADERS,
+            json={'usuario': ' Desconocido ', 'clave': 'secreto-no-registrar'})
+    assert response.status_code == 401
+    assert record.call_args.args[:2] == ('LOGIN_FAILURE', 'desconocido')
+    assert 'secreto-no-registrar' not in str(record.call_args)
 
 
 def test_static_ui_has_no_demo(client):

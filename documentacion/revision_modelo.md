@@ -1,7 +1,8 @@
 # Modelo y reglas del sistema
 
-El modelo inicial tiene 41 tablas. `sql/02_logica_negocio.sql` añade
-`alerta_operacion`, para un total de 42. No se necesita otra VM ni otra base.
+El modelo inicial tiene 42 tablas. `sql/02_logica_negocio.sql` añade
+`alerta_operacion`, para un total de 43. `sql/06_registro_accesos.sql` crea de
+forma idempotente el registro de accesos al actualizar bases existentes. No se necesita otra VM ni otra base.
 Los procedimientos PL/SQL residen en el Oracle que guarda los datos; el backend
 los invoca y confirma la venta y las alertas en una única transacción.
 

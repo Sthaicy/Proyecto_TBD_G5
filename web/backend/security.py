@@ -26,6 +26,11 @@ def verify_password(password, encoded):
 ROLES = {'ADMINISTRADOR': 'administrador', 'OPERADOR_ESTACION': 'operador',
          'OPERADOR': 'operador', 'AUDITOR': 'supervisor', 'SUPERVISOR': 'supervisor',
          'ANALISTA': 'analista'}
+
+
+def rol_aplicacion(nombre):
+    clave = str(nombre or '').strip().upper().replace('-', '_').replace(' ', '_')
+    return ROLES.get(clave)
 TRANSITIONS = {'PENDIENTE': ['EN_REVISION', 'CONFIRMADA', 'DESCARTADA'],
                'EN_REVISION': ['CONFIRMADA', 'DESCARTADA'],
                'CONFIRMADA': ['ATENDIDA', 'EN_REVISION'],

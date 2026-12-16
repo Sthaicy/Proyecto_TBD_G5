@@ -154,27 +154,41 @@ def router(user, allowed):
         return {'vehiculo': ficha, 'ofertas': ofertas}
 
     @api.get('/alta-vehiculo/opciones')
-    def opciones_alta(account=Depends(operador)):
+    def opciones_alta(account=Depends(user)):
+        allowed(account, 'administrador', 'operador')
         with db.connection() as conn:
+            combustible_sql = ('SELECT id_combustible id,nombre FROM combustible ORDER BY nombre'
+                               if account['rol'] == 'administrador'
+                               else COMBUSTIBLES_ESTACION + ' ORDER BY c.nombre')
             return {
                 'marca': db.rows(conn, 'SELECT id_marca id,nombre FROM marca ORDER BY nombre'),
                 'categoria': db.rows(conn, 'SELECT id_tipo_vehiculo id,nombre FROM tipo_vehiculo ORDER BY nombre'),
                 'uso': db.rows(conn, 'SELECT id_tipo_uso id,nombre FROM tipo_uso ORDER BY nombre'),
-                'combustible': db.rows(conn, COMBUSTIBLES_ESTACION + ' ORDER BY c.nombre',
-                                       estacion=account['estacion']),
+                'combustible': db.rows(conn, combustible_sql,
+                                       estacion=account['estacion'] if account['rol'] == 'operador' else None)
+                               if account['rol'] == 'operador'
+                               else db.rows(conn, combustible_sql),
             }
 
     @api.post('/alta-vehiculo', status_code=201)
-    def alta_vehiculo(data: VehiculoNuevo, account=Depends(operador)):
+    def alta_vehiculo(data: VehiculoNuevo, account=Depends(user)):
+        allowed(account, 'administrador', 'operador')
+        if account['rol'] == 'operador' and account['estacion'] is None:
+            raise HTTPException(403, 'Tu cuenta requiere una estación asignada.')
         placa = normalizar_placa(data.placa)
         if not 2 <= len(placa) <= 15:
             raise HTTPException(422, 'La placa debe tener entre 2 y 15 letras o números.')
         with db.connection() as conn:
             if db.rows(conn, f"SELECT id_vehiculo FROM vehiculo WHERE {PLACA.format('placa')}=:placa", placa=placa):
                 raise HTTPException(409, 'La placa ya está registrada. Usa la búsqueda para consultar el vehículo.')
-            if not db.rows(conn, COMBUSTIBLES_ESTACION + ' AND c.id_combustible=:combustible',
-                           estacion=account['estacion'], combustible=data.combustible):
-                raise HTTPException(409, 'El combustible elegido requiere un surtidor activo en tu estación.')
+            if account['rol'] == 'operador':
+                valido = db.rows(conn, COMBUSTIBLES_ESTACION + ' AND c.id_combustible=:combustible',
+                                 estacion=account['estacion'], combustible=data.combustible)
+            else:
+                valido = db.rows(conn, 'SELECT id_combustible FROM combustible WHERE id_combustible=:combustible',
+                                 combustible=data.combustible)
+            if not valido:
+                raise HTTPException(409, 'El combustible no existe o no está disponible en tu estación.')
             titulares = db.rows(conn, 'SELECT id_persona id,nombres,apellidos FROM persona WHERE ci=:ci', ci=data.ci.upper())
             with conn.cursor() as cur:
                 if titulares:
@@ -205,7 +219,7 @@ def router(user, allowed):
                     VALUES(:persona,:vehiculo,:inscripcion,CURRENT_DATE)''',
                     persona=persona, vehiculo=vehiculo, inscripcion=data.inscripcion)
             auditar(conn, account, 'VEHICULO', 'INSERT', vehiculo,
-                    f'Alta operativa de placa {placa} en estación {account["estacion"]}')
+                    f'Alta operativa de placa {placa} por {account["usuario"]}')
             conn.commit()
         return {'placa': placa}
 

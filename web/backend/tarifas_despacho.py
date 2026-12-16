@@ -51,7 +51,7 @@ CONSUMIDO = """SELECT NVL(SUM(d.cantidad),0) cantidad
     JOIN tipo_tarifa tt ON tt.id_tipo_tarifa=d.id_tipo_tarifa
     WHERE cv.id_vehiculo=:vehiculo AND t.estado_despacho='DESPACHADA'
       AND d.id_combustible=:combustible AND tt.codigo='SUBVENCIONADO'
-      AND t.fecha_hora>LOCALTIMESTAMP-NUMTODSINTERVAL(:dias,'DAY')
+      AND t.fecha_hora>=TRUNC(LOCALTIMESTAMP)-NUMTODSINTERVAL(:dias-1,'DAY')
       AND t.fecha_hora<=LOCALTIMESTAMP"""
 
 
@@ -63,14 +63,19 @@ def cotizar(conn, data, estacion):
 
     subsidio = Decimal(0)
     id_regla = None
+    limite_subvencionado = None
+    consumido_subvencionado = Decimal(0)
+    disponible_subvencionado = Decimal(0)
     if ctx['beneficio'] and ctx['unidad'] == 'L':
         cupos = db.rows(conn, CUPOS, **{clave: ctx[clave] for clave in ('categoria', 'uso', 'departamento', 'zona', 'combustible')})
         if len(cupos) != 1:
             raise HTTPException(409, 'El vehículo tiene beneficio vigente. Se requiere un único cupo subvencionado aplicable.')
         cupo = cupos[0]
         consumo = db.rows(conn, CONSUMIDO, vehiculo=data.vehiculo, combustible=ctx['combustible'], dias=cupo['dias'])[0]
-        disponible = max(Decimal(0), Decimal(str(cupo['limite'])) - Decimal(str(consumo['cantidad'])))
-        subsidio = min(data.cantidad, disponible)
+        limite_subvencionado = Decimal(str(cupo['limite']))
+        consumido_subvencionado = Decimal(str(consumo['cantidad']))
+        disponible_subvencionado = max(Decimal(0), limite_subvencionado - consumido_subvencionado)
+        subsidio = min(data.cantidad, disponible_subvencionado)
         id_regla = cupo['id']
 
     precios = db.rows(conn, PRECIOS, combustible=ctx['combustible'])
@@ -92,4 +97,7 @@ def cotizar(conn, data, estacion):
     datos = [data.vehiculo, data.surtidor, ctx['persona'], ctx['beneficio'], id_regla, tramos]
     huella = hashlib.sha256(json.dumps(datos, default=str, sort_keys=True).encode()).hexdigest()
     return ctx, {'unidad': ctx['unidad'], 'tramos': tramos, 'total_bs': total, 'cotizacion': huella,
-                 'regla': id_regla}
+                 'regla': id_regla,
+                 'limite_subvencionado': limite_subvencionado,
+                 'consumido_subvencionado': consumido_subvencionado,
+                 'disponible_subvencionado': disponible_subvencionado}

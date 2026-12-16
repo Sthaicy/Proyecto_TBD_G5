@@ -3,7 +3,7 @@ WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 DECLARE n NUMBER;
 BEGIN
  SELECT COUNT(*) INTO n FROM user_tables;
- IF n<>42 THEN RAISE_APPLICATION_ERROR(-20810,'El modelo debe contener 42 tablas.'); END IF;
+ IF n<>43 THEN RAISE_APPLICATION_ERROR(-20810,'El modelo debe contener 43 tablas.'); END IF;
  SELECT COUNT(*) INTO n FROM user_objects WHERE status='INVALID';
  IF n<>0 THEN RAISE_APPLICATION_ERROR(-20810,'Objetos invalidos; consultar USER_ERRORS.'); END IF;
  SELECT COUNT(*) INTO n FROM user_constraints WHERE status<>'ENABLED' OR validated<>'VALIDATED';

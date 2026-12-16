@@ -27,9 +27,10 @@ normativa oficial ni mediciones reales de consumo.
 
 | Ruta | Responsabilidad |
 |---|---|
-| `sql/01_schema.sql` | Estructura inicial: solo para un esquema vacío. |
-| `sql/02_logica_negocio.sql` | Motor de alertas y procedimiento de estado de cuentas; completa 42 tablas. |
+| `sql/01_schema.sql` | Estructura inicial: solo para un esquema vacío; incluye el registro persistente de accesos. |
+| `sql/02_logica_negocio.sql` | Motor de alertas y procedimiento de estado de cuentas; completa 43 tablas. |
 | `sql/03_permisos_web.sql` | Permisos consolidados de FUEL_WEB. |
+| `sql/06_registro_accesos.sql` | Creación idempotente del registro de accesos en bases existentes. |
 | `sql/actualizar_base.sql` | Entrada única para reemplazar datos en una base existente. |
 | `sql/reemplazar_datos.sql` | Limpieza controlada; forma parte de la entrada única. |
 | `sql/05_verificar_sistema.sql` | Comprobaciones del lote definitivo. |
