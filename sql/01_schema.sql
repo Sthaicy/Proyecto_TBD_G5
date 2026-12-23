@@ -593,6 +593,13 @@ CREATE TABLE evaluacion_regla (
 );
 CREATE INDEX ix_eval_fecha ON evaluacion_regla(fecha,id_evaluacion);
 
+CREATE TABLE alerta_operacion (
+  id_alerta NUMBER NOT NULL REFERENCES alerta(id_alerta),
+  id_transaccion NUMBER NOT NULL REFERENCES transaccion(id_transaccion),
+  CONSTRAINT pk_alerta_operacion PRIMARY KEY(id_alerta,id_transaccion)
+);
+CREATE INDEX ix_ao_transaccion ON alerta_operacion(id_transaccion);
+
 CREATE TABLE version_esquema (
     version_num NUMBER CONSTRAINT pk_version_esquema PRIMARY KEY,
     descripcion VARCHAR2(200) NOT NULL,
@@ -1043,44 +1050,18 @@ BEGIN
 END;
 /
 
-CREATE OR REPLACE VIEW v_balance_tanque AS
-SELECT q.* FROM (
-  SELECT ta.id_tanque,ta.id_estacion,ta.id_combustible,ta.codigo,um.simbolo AS unidad,ta.stock_inicial,
-    NVL((SELECT SUM(r.cantidad) FROM recepcion_combustible r WHERE r.id_tanque=ta.id_tanque AND r.fecha_hora>=ta.fecha_inicio),0) AS recibido,
-    NVL((SELECT SUM(d.cantidad) FROM detalle_transaccion d JOIN transaccion t ON t.id_transaccion=d.id_transaccion JOIN surtidor s ON s.id_surtidor=t.id_surtidor
-      WHERE s.id_tanque=ta.id_tanque AND t.estado_despacho='DESPACHADA' AND t.fecha_hora>=ta.fecha_inicio),0) AS vendido,
-    NVL((SELECT SUM(a.cantidad) FROM ajuste_inventario a WHERE a.id_tanque=ta.id_tanque AND a.fecha_hora>=ta.fecha_inicio),0) AS ajustes,
-    ta.stock_inicial
-      +NVL((SELECT SUM(r.cantidad) FROM recepcion_combustible r WHERE r.id_tanque=ta.id_tanque AND r.fecha_hora>=ta.fecha_inicio),0)
-      -NVL((SELECT SUM(d.cantidad) FROM detalle_transaccion d JOIN transaccion t ON t.id_transaccion=d.id_transaccion JOIN surtidor s ON s.id_surtidor=t.id_surtidor
-        WHERE s.id_tanque=ta.id_tanque AND t.estado_despacho='DESPACHADA' AND t.fecha_hora>=ta.fecha_inicio),0)
-      +NVL((SELECT SUM(a.cantidad) FROM ajuste_inventario a WHERE a.id_tanque=ta.id_tanque AND a.fecha_hora>=ta.fecha_inicio),0) AS saldo_teorico,
-    (SELECT MAX(m.cantidad) KEEP(DENSE_RANK LAST ORDER BY m.fecha_hora) FROM medicion_tanque m WHERE m.id_tanque=ta.id_tanque) AS ultima_medicion,
-    (SELECT MAX(m.fecha_hora) FROM medicion_tanque m WHERE m.id_tanque=ta.id_tanque) AS fecha_ultima_medicion
-  FROM tanque ta JOIN combustible c ON c.id_combustible=ta.id_combustible JOIN unidad_medida um ON um.id_unidad=c.id_unidad
-) q;
--- Diferencia = última medición física menos saldo teórico a esa fecha; negativo indica faltante.
-CREATE OR REPLACE VIEW v_conciliacion_tanque AS
-SELECT b.id_tanque,b.unidad,b.fecha_ultima_medicion,b.ultima_medicion,
-  b.ultima_medicion - (b.stock_inicial
-  +NVL((SELECT SUM(r.cantidad) FROM recepcion_combustible r WHERE r.id_tanque=b.id_tanque AND r.fecha_hora>=ta.fecha_inicio AND r.fecha_hora<=b.fecha_ultima_medicion),0)
-  -NVL((SELECT SUM(d.cantidad) FROM detalle_transaccion d JOIN transaccion t ON t.id_transaccion=d.id_transaccion JOIN surtidor s ON s.id_surtidor=t.id_surtidor
-    WHERE s.id_tanque=b.id_tanque AND t.estado_despacho='DESPACHADA' AND t.fecha_hora>=ta.fecha_inicio AND t.fecha_hora<=b.fecha_ultima_medicion),0)
-  +NVL((SELECT SUM(a.cantidad) FROM ajuste_inventario a WHERE a.id_tanque=b.id_tanque AND a.fecha_hora>=ta.fecha_inicio AND a.fecha_hora<=b.fecha_ultima_medicion),0)) AS diferencia
-FROM v_balance_tanque b JOIN tanque ta ON ta.id_tanque=b.id_tanque WHERE b.fecha_ultima_medicion IS NOT NULL;
-
 -- Registrar la version tecnica y comprobar la instalacion completa.
 DECLARE n NUMBER;
 BEGIN
   SELECT COUNT(*) INTO n FROM user_tables;
-  IF n<>43 THEN RAISE_APPLICATION_ERROR(-20091,'La instalacion debe contener 43 tablas.'); END IF;
+  IF n<>44 THEN RAISE_APPLICATION_ERROR(-20091,'La instalacion debe contener 44 tablas.'); END IF;
   SELECT COUNT(*) INTO n FROM user_objects WHERE status='INVALID';
   IF n<>0 THEN RAISE_APPLICATION_ERROR(-20090,'Hay objetos invalidos. Consultar USER_ERRORS.'); END IF;
   SELECT COUNT(*) INTO n FROM user_constraints WHERE status<>'ENABLED' OR validated<>'VALIDATED';
   IF n<>0 THEN RAISE_APPLICATION_ERROR(-20092,'Hay restricciones deshabilitadas o sin validar.'); END IF;
   INSERT INTO version_esquema(version_num,descripcion)
-  VALUES(1,'Modelo de control y monitoreo de combustible: 43 tablas');
+  VALUES(1,'Modelo de control y monitoreo de combustible: 44 tablas');
 END;
 /
 COMMIT;
-PROMPT Esquema creado: 43 tablas y controles de integridad verificados.
+PROMPT Esquema creado: 44 tablas y controles de integridad verificados.

@@ -1,4 +1,3 @@
--- PENDIENTE: ejecutar sin privilegios SYSDBA, por separado como FUEL_APP y FUEL_WEB.
 -- Las operaciones usan WHERE 1=0: no alteran filas aunque un permiso sea excesivo.
 SET SERVEROUTPUT ON
 WHENEVER OSERROR EXIT FAILURE ROLLBACK

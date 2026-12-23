@@ -1,4 +1,3 @@
--- PENDIENTE: ejecutar cuando Unified Auditing este habilitado.
 -- Ejecutar como SYSDBA o con el rol de consulta de auditoria autorizado.
 -- No selecciona SQL_TEXT ni SQL_BINDS para evitar exponer valores sensibles.
 SET PAGESIZE 100

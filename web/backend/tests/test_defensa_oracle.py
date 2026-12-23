@@ -52,7 +52,7 @@ def test_todos_los_escenarios_conservan_cuentas_y_generan_alertas(oracle):
     conn.commit()
     cuentas = scalar(conn, 'SELECT COUNT(*) FROM usuario_sistema')
     for _ in range(2):
-        ejecutar_preparacion(conn, '22_preparar_defensa.sql', oracle['owner'])
+        ejecutar_preparacion(conn, 'demo/preparar_datos.sql', oracle['owner'])
     assert scalar(conn, 'SELECT COUNT(*) FROM usuario_sistema') == cuentas
     admin, operador, auditor = login('admin.motor'), login('operador.cbba'), login('auditor.motor')
     combustible = scalar(conn, "SELECT id_combustible FROM combustible WHERE nombre='DEMO_GASOLINA'")
@@ -90,7 +90,7 @@ def test_todos_los_escenarios_conservan_cuentas_y_generan_alertas(oracle):
         alerta = next(a for a in resultado['alertas'] if a['tipo']==codigo)
         assert (alerta['observado'], alerta['umbral']) == (observado, limite)
     regla('GEOLOCALIZACION','GEO',1)
-    ejecutar_preparacion(conn, '23_preparar_trayectos_defensa.sql', oracle['owner'])
+    ejecutar_preparacion(conn, 'demo/preparar_trayectos.sql', oracle['owner'])
     geo = venta('DEFGEO1', 10)
     assert any(a['tipo']=='GEOLOCALIZACION' for a in geo['alertas'])
     regla('MULTIPLES_ESTACIONES','EST',1)

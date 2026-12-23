@@ -11,5 +11,5 @@ ALTER SESSION SET TIME_ZONE='-04:00';
 @@03_historial.sql
 @@04_operacion_actual.sql
 @@05_estadisticas.sql
-@/workspace/sql/05_verificar_sistema.sql
+@@verificar_lote.sql
 PROMPT Carga definitiva finalizada. Las contrasenas de las cuatro cuentas no cambiaron.

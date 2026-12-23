@@ -1,4 +1,3 @@
--- PENDIENTE: Oracle esta apagado; no se han ejecutado estas pruebas.
 -- Ejecutar conectado como FUEL_WEB despues de los scripts 10 y 11.
 -- Las sentencias de escritura afectan cero filas y no simulan datos.
 SET SERVEROUTPUT ON

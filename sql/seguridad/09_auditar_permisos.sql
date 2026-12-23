@@ -1,4 +1,3 @@
--- PENDIENTE: ejecutar cuando Oracle este disponible.
 -- Solo lectura. Ejecutar como SYSDBA antes de aplicar cambios.
 SET PAGESIZE 100
 SET LINESIZE 220

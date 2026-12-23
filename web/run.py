@@ -1,4 +1,4 @@
-"""Desde la raíz: python -m web.run [serve|check|password USUARIO]."""
+"""Desde la raíz: python -m web.run [serve|check|password USUARIO|init-accounts]."""
 import argparse
 import os
 import sys
@@ -7,7 +7,7 @@ from .backend import config
 
 def main():
     parser = argparse.ArgumentParser(description='Aplicación local con Oracle remoto por SSH')
-    parser.add_argument('action', nargs='?', choices=['serve', 'check', 'password'], default='serve')
+    parser.add_argument('action', nargs='?', choices=['serve', 'check', 'password', 'init-accounts'], default='serve')
     parser.add_argument('username', nargs='?')
     args = parser.parse_args()
     if args.action == 'serve':
@@ -37,7 +37,7 @@ def main():
                     WHERE owner=:owner AND object_name='EVALUAR_ALERTAS_VENTA'
                     AND object_type='PROCEDURE'""", owner=os.getenv('DB_SCHEMA', 'FUEL_APP').upper())
                 if not motor or motor[0]['status'] != 'VALID':
-                    print('Conexión accesible, pero falta el seguimiento de alertas (08) o un motor válido (02). Instala ambos scripts como FUEL_APP.', file=sys.stderr)
+                    print('Conexión accesible, pero falta un motor válido. Ejecuta sql/reinstalar_logica.sql como FUEL_APP sobre el modelo final.', file=sys.stderr)
                     raise SystemExit(1)
                 print(f"Conexión correcta. Servidor Oracle: {row['servidor']}; PDB: {row['pdb']}; esquema accesible.")
         except Exception as exc:
@@ -48,6 +48,9 @@ def main():
         finally:
             if db.pool is not None:
                 db.pool.close(force=True)
+    elif args.action == 'init-accounts':
+        from .backend.initialize_accounts import main as initialize_accounts
+        initialize_accounts()
     else:
         if not args.username:
             parser.error('Indica el username existente: password usuario')

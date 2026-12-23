@@ -44,7 +44,7 @@ def libro():
       (2,1,'2026-06-11 00:00:00',999);
     ''')
     from pathlib import Path
-    fuente=Path('sql/06_indicadores_estaciones.sql').read_text()
+    fuente=Path('sql/04_indicadores_estaciones.sql').read_text()
     for nombre in ('v_despacho_estacion','v_movimiento_tanque'):
         inicio=fuente.index('CREATE OR REPLACE VIEW '+nombre)
         sentencia=fuente[inicio:fuente.index(';',inicio)+1].replace('CREATE OR REPLACE VIEW','CREATE VIEW')

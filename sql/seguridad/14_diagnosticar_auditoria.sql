@@ -1,4 +1,3 @@
--- PENDIENTE: ejecutar cuando Oracle este disponible.
 -- Solo lectura. Ejecutar como SYSDBA en el PDB que contiene FUEL_APP.
 SET SERVEROUTPUT ON
 SET PAGESIZE 100

@@ -43,6 +43,7 @@ def main():
         subprocess.run(['docker','exec','--user','0',CONTAINER,'mkdir','-p',remote],check=True)
         subprocess.run(['docker','cp',str(temp)+'/.',CONTAINER+':'+remote],check=True)
         subprocess.run(['docker','exec','--user','0',CONTAINER,'chmod','755',remote],check=True)
+        entrada='instalar_sistema.sql' if args.modo=='historico' else '01_schema.sql'
         source=f'''SET ECHO OFF
 SET VERIFY OFF
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK
@@ -52,16 +53,16 @@ GRANT CREATE SESSION,CREATE TABLE,CREATE VIEW,CREATE TRIGGER,CREATE SEQUENCE,CRE
 CREATE USER {runtime} IDENTIFIED BY {secret};
 GRANT CREATE SESSION TO {runtime};
 CONNECT {owner}/{secret}@//localhost:1521/FREEPDB1
-@{remote}/sql/01_schema.sql
+@{remote}/sql/{entrada}
 SET ECHO OFF
 '''
         encoded=hash_password('Prueba-Carga-2026')
         if args.modo=='historico':
             for username,role in [('admin.prueba','ADMINISTRADOR'),('analista.prueba','ANALISTA'),('auditor.demo','AUDITOR'),('operador.cbba','OPERADOR_ESTACION')]:
                 source+=f"INSERT INTO rol(nombre) VALUES('{role}');\nINSERT INTO persona(ci,nombres,apellidos) VALUES('QA-{username}','Prueba','Carga');\nINSERT INTO usuario_sistema(id_persona,id_rol,username,password_hash,estado,fecha_creacion) VALUES((SELECT id_persona FROM persona WHERE ci='QA-{username}'),(SELECT id_rol FROM rol WHERE nombre='{role}'),'{username}','{encoded}','ACTIVO',CURRENT_DATE);\n"
-            source+=f'COMMIT;\n@{remote}/sql/actualizar_base.sql\n'
+            source+=f'COMMIT;\n@{remote}/Datos_Oficiales/cargar_todo.sql\n'
         else:
-            source+=f'@{remote}/fixtures/base_motor.sql\n@{remote}/sql/actualizar_sistema.sql\n@{remote}/fixtures/demo_motor.sql\n'
+            source+=f'@{remote}/fixtures/base_motor.sql\n@{remote}/sql/reinstalar_logica.sql\n@{remote}/fixtures/demo_motor.sql\n'
         source+='EXIT SUCCESS\n'
         print('Preparando Oracle temporal. El historial completo puede tardar varios minutos.',flush=True)
         result=docker_sql(source)
@@ -77,7 +78,7 @@ SET ECHO OFF
             '-q','-p','no:cacheprovider'],env=env,cwd=ROOT).returncode
         if status==0 and args.modo=='historico':
             # Verify that the destructive entry can clean an already populated history safely.
-            clean=docker_sql(f"WHENEVER SQLERROR EXIT FAILURE ROLLBACK\nCONNECT {owner}/{secret}@//localhost:1521/FREEPDB1\n@{remote}/sql/reemplazar_datos.sql\nDECLARE n NUMBER; BEGIN SELECT COUNT(*) INTO n FROM transaccion; IF n<>0 THEN RAISE_APPLICATION_ERROR(-20850,'Quedaron operaciones'); END IF; SELECT COUNT(*) INTO n FROM usuario_sistema WHERE password_hash='{encoded}'; IF n<>4 THEN RAISE_APPLICATION_ERROR(-20850,'No se conservaron las cuentas'); END IF; END;\n/\nEXIT SUCCESS\n")
+            clean=docker_sql(f"WHENEVER SQLERROR EXIT FAILURE ROLLBACK\nCONNECT {owner}/{secret}@//localhost:1521/FREEPDB1\n@{remote}/sql/mantenimiento/vaciar_datos.sql\nDECLARE n NUMBER; BEGIN SELECT COUNT(*) INTO n FROM transaccion; IF n<>0 THEN RAISE_APPLICATION_ERROR(-20850,'Quedaron operaciones'); END IF; SELECT COUNT(*) INTO n FROM usuario_sistema WHERE password_hash='{encoded}'; IF n<>4 THEN RAISE_APPLICATION_ERROR(-20850,'No se conservaron las cuentas'); END IF; END;\n/\nEXIT SUCCESS\n")
             if clean.returncode:
                 print(clean.stdout.replace(secret,'<oculto>')[-4000:]);status=1
             else: print('Limpieza del lote poblado y conservacion de contrasenas verificadas.')

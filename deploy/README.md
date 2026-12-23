@@ -2,8 +2,7 @@
 
 La misma VM aloja Oracle, backend/frontend y Caddy (HTTPS). No requiere una VM
 adicional. Usa la base compartida existente: los cambios de la demo son reales.
-Estos pasos actualizan la web y sus dependencias SQL sin reemplazar datos. El reemplazo mediante
-`sql/actualizar_base.sql` es una operación distinta que requiere respaldo previo.
+Estos pasos actualizan la web y sus dependencias SQL sin reemplazar datos. La instalación desde cero se describe en [Instalación](../sql/README.md); no se ejecuta sobre esta base existente.
 La aplicación local y sus túneles pueden seguir usándose como antes.
 
 ## 1. Preparar DNS y puertos en Azure
@@ -45,8 +44,8 @@ el .env administrativo ya existen en esa carpeta. No los sustituye.
 
 Antes de construir el backend, detener los clientes que escriben, crear un respaldo
 y abrir SQL*Plus con `sudo docker compose exec oracle sqlplus -L FUEL_APP@//localhost:1521/FREEPDB1`.
-Ejecutar `@/workspace/sql/actualizar_sistema.sql` y comprobar que termine sin errores.
-Conserva los datos y cuentas; actualiza la severidad de las alertas calculadas.
+Ejecutar `@/workspace/sql/reinstalar_logica.sql` y comprobar que termine sin errores.
+Recompila vistas y motor y aplica permisos sobre el modelo final; conserva datos, cuentas y severidades históricas. No añade columnas a esquemas anteriores.
 
 ## 3. Variables privadas de la VM
 
@@ -96,9 +95,9 @@ que ya configuraste. El primer /api/me 401 antes del login es normal.
 - Abre desde un celular usando datos móviles para comprobar acceso externo.
 - Entra con analista, operador y administrador según las funciones a mostrar.
 - Registra una carga de prueba y comprueba persistencia al recargar.
-- Para actualizar una base existente, instala `sql/actualizar_sistema.sql` como
-  FUEL_APP. Incluye seguimiento (08), motor (02), accesos, idempotencia,
-  indicadores y permisos. No ejecuta el reemplazo de datos.
+- Para actualizar una base existente, instala `sql/reinstalar_logica.sql` como
+  FUEL_APP sobre el modelo final. Recompila motor, indicadores y permisos;
+  no añade tablas ni reemplaza los datos.
 - Prueba activar/desactivar cuentas y reactiva la cuenta al terminar.
 - Prueba el flujo administrador → operador → auditor con una regla vigente.
   Alertas consultan cada cinco segundos; dashboard, como máximo una vez por minuto.
@@ -125,9 +124,9 @@ Puedes retirar las reglas 80/443 si ya no necesitas acceso público.
 
 ## Operación y evidencias
 
-Antes de publicar esta versión ejecutar `sql/actualizar_sistema.sql` como
-FUEL_APP: instala seguimiento, motor, accesos, idempotencia y vistas/permisos
-de indicadores sin reemplazar los datos.
+Antes de publicar esta versión ejecutar `sql/reinstalar_logica.sql` como
+FUEL_APP, si es necesario recompilar objetos del modelo final: instala motor y
+vistas/permisos de indicadores sin reemplazar datos ni migrar columnas.
 Los ejecutores administrativos están en `scripts/operacion_oracle.py`,
 `scripts/instalar_operacion.py` y `scripts/monitorear_infraestructura.py`;
 cada uno dispone de ayuda mediante `--help`.

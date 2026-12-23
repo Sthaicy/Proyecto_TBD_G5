@@ -347,7 +347,7 @@ def cambiar_estado_usuario(id_usuario: Annotated[int, PathParameter(gt=0)],
             message = getattr(oracle_error, 'message', '').upper()
             if (code == 6550 and 'CAMBIAR_ESTADO_USUARIO_WEB' in message
                     and ('PLS-00201' in message or 'PLS-00905' in message)):
-                raise HTTPException(503, 'Instala sql/08_seguimiento_alertas.sql antes de sql/02_logica_negocio.sql y verifica su permiso de ejecución.') from exc
+                raise HTTPException(503, 'Revisa sql/02_logica_negocio.sql y reinstala sus objetos con sql/reinstalar_logica.sql; verifica su permiso de ejecución.') from exc
             raise
 
         with lock:

@@ -1,4 +1,3 @@
--- PENDIENTE: Oracle esta apagado; no ejecutar hasta revisar 14_diagnosticar_auditoria.sql.
 -- Ejecutar como SYSDBA o AUDIT_ADMIN local, en el PDB con FUEL_APP.
 -- Unified Auditing esta disponible desde Oracle Database 12c.
 -- Las politicas auditan exito y fallo si no se especifica WHENEVER.

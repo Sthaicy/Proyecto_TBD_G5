@@ -1,8 +1,8 @@
--- PENDIENTE: ejecutar solo si se decide revertir el cambio.
 -- Ejecutar como SYSDBA. Restaura los grants directos definidos en
 -- 03_permisos_web.sql, retira roles y perfiles nuevos.
 -- Copie los perfiles originales desde 09_auditar_permisos.sql antes de aplicar.
 SET ECHO OFF
+SET DEFINE ON
 WHENEVER OSERROR EXIT FAILURE ROLLBACK
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 ACCEPT perfil_original_fuel_app CHAR PROMPT 'Perfil original de FUEL_APP: '
@@ -66,6 +66,8 @@ GRANT EXECUTE ON FUEL_APP.validar_parametros_alerta TO FUEL_WEB;
 GRANT EXECUTE ON FUEL_APP.cambiar_estado_usuario_web TO FUEL_WEB;
 GRANT EXECUTE ON FUEL_APP.bloquear_stock_surtidor TO FUEL_WEB;
 
+GRANT SELECT ON FUEL_APP.v_despacho_estacion TO FUEL_WEB;
+GRANT SELECT ON FUEL_APP.v_movimiento_tanque TO FUEL_WEB;
 REVOKE FUEL_WEB_READ_R FROM FUEL_WEB;
 REVOKE FUEL_WEB_WRITE_R FROM FUEL_WEB;
 REVOKE FUEL_WEB_EXEC_R FROM FUEL_WEB;

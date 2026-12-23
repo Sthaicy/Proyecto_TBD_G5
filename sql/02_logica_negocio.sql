@@ -1,4 +1,5 @@
--- Migracion adicional. Ejecutar como FUEL_APP en FREEPDB1, no recrear el esquema.
+-- Motor definitivo de reglas, alertas, historial, estado de cuentas y bloqueo de stock.
+-- Ejecutar como FUEL_APP sobre el modelo completo; no crea ni migra tablas.
 SET SERVEROUTPUT ON
 SET DEFINE OFF
 WHENEVER OSERROR EXIT FAILURE ROLLBACK
@@ -6,18 +7,6 @@ WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 BEGIN
   IF USER<>'FUEL_APP' OR SYS_CONTEXT('USERENV','CON_NAME')<>'FREEPDB1' THEN
     RAISE_APPLICATION_ERROR(-20230,'Usar FUEL_APP en FREEPDB1.');
-  END IF;
-END;
-/
-DECLARE n NUMBER;
-BEGIN
-  SELECT COUNT(*) INTO n FROM user_tables WHERE table_name='ALERTA_OPERACION';
-  IF n=0 THEN
-    EXECUTE IMMEDIATE 'CREATE TABLE alerta_operacion (
-      id_alerta NUMBER NOT NULL REFERENCES alerta(id_alerta),
-      id_transaccion NUMBER NOT NULL REFERENCES transaccion(id_transaccion),
-      CONSTRAINT pk_alerta_operacion PRIMARY KEY(id_alerta,id_transaccion))';
-    EXECUTE IMMEDIATE 'CREATE INDEX ix_ao_transaccion ON alerta_operacion(id_transaccion)';
   END IF;
 END;
 /

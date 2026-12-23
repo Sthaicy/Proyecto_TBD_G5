@@ -108,7 +108,7 @@ def test_limpieza_se_detiene_si_falta_una_cuenta(oracle):
         cur.execute("UPDATE usuario_sistema SET username='qa.admin.retirado' WHERE username='admin.prueba'")
     conn.commit()
     try:
-        source=f"SET ECHO OFF\nWHENEVER SQLERROR EXIT FAILURE ROLLBACK\nCONNECT {private['owner']}/{private['password']}@//localhost:1521/FREEPDB1\n@{private['remote']}/sql/reemplazar_datos.sql\nEXIT SUCCESS\n"
+        source=f"SET ECHO OFF\nWHENEVER SQLERROR EXIT FAILURE ROLLBACK\nCONNECT {private['owner']}/{private['password']}@//localhost:1521/FREEPDB1\n@{private['remote']}/sql/mantenimiento/vaciar_datos.sql\nEXIT SUCCESS\n"
         result=subprocess.run(['docker','exec','-i','fuel-oracle-oficial','sqlplus','-L','-s','/','as','sysdba'],
                               input=source,text=True,capture_output=True)
         assert result.returncode!=0

@@ -1,4 +1,3 @@
--- PENDIENTE: Oracle esta apagado; este script no se ha ejecutado ni validado en instancia.
 -- Solo lectura. Ejecutar en el PDB objetivo como SYSDBA o conceder SELECT en cada vista indicada.
 SET PAGESIZE 100
 SET LINESIZE 240
