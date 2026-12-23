@@ -506,7 +506,7 @@ async function cargarAdmin(id, consulta = estadosAdmin[id].consulta, offset = es
       const fila = filas[posicion];
       abrirFicha(`${titulo} · ${fila.id ?? fila.placa ?? fila.codigo ?? fila.nombre ?? fila.categoria ?? fila.dia?.slice(0, 10)}`,
         Object.fromEntries(Object.entries(fila).filter(([clave]) => !['id_tipo_regla', 'id_tipo_periodo',
-          'id_tipo_vehiculo', 'id_tipo_tarifa', 'id_combustible', 'combustibles_asociados'].includes(clave))),
+          'id_tipo_vehiculo', 'id_tipo_uso', 'id_departamento', 'id_tipo_tarifa', 'id_combustible', 'combustibles_asociados'].includes(clave))),
         [...(editar ? [accionFilaAdmin(id, fila)] : []),
           ...(id === 'reglas'
             ? [botonAdmin('Nueva versión', () => ejecutar(() => editarAdmin(id, fila, true)))] : [])]);
@@ -520,7 +520,17 @@ async function cargarAdmin(id, consulta = estadosAdmin[id].consulta, offset = es
 function accionFilaAdmin(id, fila) {
   if (id === 'precios' && fila.vigencia === 'VENCIDA') return 'Histórico';
   const etiqueta = { reglas: 'Editar', precios: 'Reemplazar' }[id];
-  if (etiqueta) return botonAdmin(etiqueta, () => ejecutar(() => editarAdmin(id, fila)));
+  if (etiqueta) {
+    const grupo = document.createElement('span');
+    grupo.append(botonAdmin(etiqueta, () => ejecutar(() => editarAdmin(id, fila))));
+    if (id === 'reglas' && fila.estado === 'ACTIVA') grupo.append(botonAdmin('Pausar', () => ejecutar(async () => {
+      if (!confirm('¿Pausar esta regla? Las alertas existentes se conservarán.')) return;
+      await api(`admin/reglas/${fila.id}/pausa`, { method: 'PATCH' });
+      el('detalle-fila').close();
+      await cargarAdmin('reglas');
+    })));
+    return grupo;
+  }
   const estados = id === 'estaciones' ? ['ACTIVA', 'INACTIVA'] : ['ACTIVO', 'INACTIVO'];
   if (!estados.includes(fila.estado)) return '—';
   const activo = fila.estado === estados[0];
@@ -580,6 +590,7 @@ async function editarAdmin(id, fila, versionar = false) {
   let endpoint = 'admin/' + id;
   let method = 'POST';
   const datetimeLocal = clave => fila?.[clave]?.slice(0, 19);
+  const ahoraBolivia = new Date(Date.now() - 4 * 3600000 - 60000).toISOString().slice(0, 19);
   if (id === 'reglas') {
     if (fila) { endpoint += '/' + fila.id; method = 'PUT'; }
     campo('descripcion', 'text', fila?.descripcion, { max: 250, requerido: false });
@@ -593,6 +604,9 @@ async function editarAdmin(id, fila, versionar = false) {
     }
     campo('categoria', 'select', fila?.id_tipo_vehiculo, { lista: opciones.categoria, requerido: false });
     campo('periodo', 'select', fila?.id_tipo_periodo, { lista: opciones.periodo, requerido: false });
+    campo('uso', 'select', fila?.id_tipo_uso, { lista: opciones.uso, requerido: false });
+    campo('departamento', 'select', fila?.id_departamento, { lista: opciones.departamento, requerido: false });
+    campo('zona', 'select', fila?.zona, { lista: [...new Set(['URBANA', 'RURAL', ...(fila?.zona ? [fila.zona] : [])])], requerido: false });
     campo('umbral', 'number', fila?.umbral, { step: '.01' });
     campo('tipo_limite', 'select', fila?.tipo_limite ?? 'INDIVIDUAL', { lista: ['INDIVIDUAL'] });
     campo('accion', 'select', fila?.accion ?? 'GENERAR_ALERTA', { lista: ['GENERAR_ALERTA', 'COBRAR_EXCEDENTE'] });
@@ -600,13 +614,44 @@ async function editarAdmin(id, fila, versionar = false) {
     ayuda.className = 'muted';
     ayuda.textContent = 'Alertas: GENERAR_ALERTA conserva la venta y notifica. Volumen: litros; frecuencia/estaciones/vehículos: conteo; capacidad: porcentaje (200 = doble); consumo esperado: porcentaje adicional (50 = +50%); geolocalización: factor del tiempo mínimo (1 = 100%). Selecciona período para reglas temporales. CUPO_SUBVENCIONADO usa COBRAR_EXCEDENTE.';
     grid.append(ayuda);
+    const politicas = {
+      CAPACIDAD_TANQUE: ['Porcentaje de capacidad por carga', 'Ejemplo: 80 alerta por encima del 80%. Superar el 100% se bloquea antes de despachar.', false],
+      LIMITE_VOLUMEN: ['Litros acumulados', 'Ejemplo: 40 L en 24 horas; alerta al superar 40, no al igualarlo.', true],
+      LIMITE_FRECUENCIA: ['Número de cargas', 'Ejemplo: 1; la segunda carga en la ventana genera alerta.', true],
+      MAX_VEHICULOS: ['Número de vehículos del titular', 'Cuenta titularidades vigentes, no vehículos utilizados durante un período.', false],
+      GEOLOCALIZACION: ['Factor del tiempo mínimo', 'Ejemplo: 1 compara con el 100% del tiempo mínimo del trayecto.', true],
+      CAPACIDAD_ACUMULADA: ['Porcentaje de capacidad acumulada', 'Ejemplo: 200 y período 24 horas. Alerta cuando la suma supera dos capacidades.', true],
+      CONSUMO_ESPERADO: ['Porcentaje adicional al esperado', 'Ejemplo: 50 alerta por encima de 1,5 veces la referencia vigente.', true],
+      CONCENTRACION_PROPIETARIO: ['Litros entre varios vehículos', 'Acumula adquisiciones de vehículos pertenecientes al mismo titular en la fecha de la carga.', true],
+      MULTIPLES_ESTACIONES: ['Número de estaciones distintas', 'Ejemplo: 1; una segunda estación en la ventana genera alerta.', true],
+      CUPO_SUBVENCIONADO: ['Litros subvencionados', 'Divide el cobro; no genera una alerta por sí sola.', true],
+    };
+    const configurarTipo = () => {
+      const nombre = opciones.tipo.find(t => String(t.id) === grid.querySelector('[name=tipo]').value)?.nombre;
+      const [rotulo, texto, temporal] = politicas[nombre] || ['Umbral', 'Selecciona un tipo de regla.', false];
+      const umbral = grid.querySelector('[name=umbral]');
+      umbral.parentNode.firstChild.textContent = rotulo;
+      const conteo = ['LIMITE_FRECUENCIA','MAX_VEHICULOS','MULTIPLES_ESTACIONES'].includes(nombre);
+      umbral.min = conteo ? '1' : '.01';
+      umbral.step = conteo ? '1' : '.01';
+      const periodo = grid.querySelector('[name=periodo]');
+      periodo.required = temporal;
+      periodo.disabled = !temporal;
+      if (!temporal) periodo.value = '';
+      const accion = grid.querySelector('[name=accion]');
+      const valor = nombre === 'CUPO_SUBVENCIONADO' ? 'COBRAR_EXCEDENTE' : 'GENERAR_ALERTA';
+      accion.replaceChildren(new Option(valor, valor));
+      ayuda.textContent = texto + ' La fecha y hora se interpretan en Bolivia (UTC−04:00).';
+    };
+    grid.querySelector('[name=tipo]').addEventListener('change', configurarTipo);
+    configurarTipo();
     campo('estado', 'select', fila?.estado ?? 'ACTIVA', { lista: ['ACTIVA', 'INACTIVA'] });
   } else {
     campo('combustible', 'select', fila?.id_combustible, { lista: opciones.combustible });
     campo('tarifa', 'select', fila?.id_tipo_tarifa, { lista: opciones.tarifa });
     campo('precio_bs', 'number', fila?.precio_bs, { step: '.0001' });
   }
-  campo('desde', 'datetime-local', id === 'reglas' && !versionar ? datetimeLocal('vigente_desde') : null);
+  campo('desde', 'datetime-local', id === 'reglas' && !versionar ? (datetimeLocal('vigente_desde') || ahoraBolivia) : new Date(Date.now() - 4 * 3600000 + 60000).toISOString().slice(0, 19));
   campo('hasta', 'datetime-local', id === 'reglas' && !versionar ? datetimeLocal('vigente_hasta') : null, { requerido: false });
   const error = document.createElement('p');
   error.className = 'error';
@@ -622,6 +667,9 @@ async function editarAdmin(id, fila, versionar = false) {
     guardar.disabled = true;
     error.textContent = '';
     const body = valoresFiltro(form);
+    if (id === 'reglas') for (const clave of ['combustible','categoria','periodo','uso','departamento','zona']) {
+      if (form.elements[clave]) body[clave] = body[clave] || null;
+    }
     if (versionar) body.versionar = true;
     if (id === 'precios' && fila) body.reemplaza = fila.id;
     try {

@@ -72,7 +72,9 @@ SET ECHO OFF
         variable='HISTORICO_TEST_CONFIG' if args.modo=='historico' else 'MOTOR_TEST_CONFIG'
         test='test_historial_oracle.py' if args.modo=='historico' else 'test_motor_oracle.py'
         env=dict(os.environ,**{variable:str(config),'PYTHONDONTWRITEBYTECODE':'1'})
-        status=subprocess.run([sys.executable,'-m','pytest',str(ROOT/'web/backend/tests'/test),'-q','-p','no:cacheprovider'],env=env,cwd=ROOT).returncode
+        status=subprocess.run([sys.executable,'-m','pytest',str(ROOT/'web/backend/tests'/test),
+            *([str(ROOT/'web/backend/tests/test_defensa_oracle.py')] if args.modo=='motor' else []),
+            '-q','-p','no:cacheprovider'],env=env,cwd=ROOT).returncode
         if status==0 and args.modo=='historico':
             # Verify that the destructive entry can clean an already populated history safely.
             clean=docker_sql(f"WHENEVER SQLERROR EXIT FAILURE ROLLBACK\nCONNECT {owner}/{secret}@//localhost:1521/FREEPDB1\n@{remote}/sql/reemplazar_datos.sql\nDECLARE n NUMBER; BEGIN SELECT COUNT(*) INTO n FROM transaccion; IF n<>0 THEN RAISE_APPLICATION_ERROR(-20850,'Quedaron operaciones'); END IF; SELECT COUNT(*) INTO n FROM usuario_sistema WHERE password_hash='{encoded}'; IF n<>4 THEN RAISE_APPLICATION_ERROR(-20850,'No se conservaron las cuentas'); END IF; END;\n/\nEXIT SUCCESS\n")

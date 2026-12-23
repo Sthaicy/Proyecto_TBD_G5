@@ -1,3 +1,4 @@
+import secrets
 """Pruebas opt-in SOLO en cuentas Oracle locales temporales TBD_MT_/TBD_MW_.
 MOTOR_TEST_CONFIG apunta al JSON privado generado para el entorno aislado.
 Nunca ejecutar contra el esquema del proyecto compartido.
@@ -115,7 +116,7 @@ def test_flujo_administrador_tres_estaciones_y_auditor(oracle):
         data={'vehiculo':veh,'surtidor':surtidor,'cantidad':str(quantity)}
         quote=client.post('/api/cargas/cotizacion',headers=HEADERS,json=data)
         assert quote.status_code==200,quote.text
-        r=client.post('/api/cargas',headers=HEADERS,json={**data,'cotizacion':quote.json()['cotizacion']})
+        r=client.post('/api/cargas',headers=HEADERS,json={**data,'cotizacion':quote.json()['cotizacion'],'idempotency_key':secrets.token_hex(16)})
         assert r.status_code==201,r.text
         assert r.json()['alertas_generadas']==(1 if i==3 else 0)
         txs.append(r.json()['id'])
@@ -349,7 +350,7 @@ def test_concentracion_geografia_y_datos_futuros(oracle):
         data={'vehiculo':veh,'surtidor':pump,'cantidad':'10'}
         quote=client.post('/api/cargas/cotizacion',headers=HEADERS,json=data)
         assert quote.status_code==200,quote.text
-        sale=client.post('/api/cargas',headers=HEADERS,json={**data,'cotizacion':quote.json()['cotizacion']})
+        sale=client.post('/api/cargas',headers=HEADERS,json={**data,'cotizacion':quote.json()['cotizacion'],'idempotency_key':secrets.token_hex(16)})
         assert sale.status_code==201,sale.text
         rid=rule('CONCENTRACION_PROPIETARIO',100)
         cur.callproc('evaluar_alertas_venta',[sale.json()['id'],count])

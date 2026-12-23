@@ -270,18 +270,25 @@ async function cargarAlertas(agregar = false, consulta = consultaAlertas, automa
   tabla('lista-alertas', ['Fecha (Bolivia)', 'ID', 'Tipo', 'Nivel', 'Estado', 'Placa', 'Estación', 'Departamento', 'Municipio', 'Analista', 'Responsable', 'Días transcurridos'],
     listaAlertas.map(a => [fechaVisible(a.fecha), a.id, a.tipo, insignia(a.nivel), insignia(a.estado),
       a.placa, a.estacion, a.departamento, a.municipio, a.revisor, a.responsable, a.dias]), undefined, i => mostrarDetalle(listaAlertas[i]));
-  if (!automatico || !listaNoEvaluables.length) await cargarNoEvaluables();
+  await cargarNoEvaluables(false, automatico);
 }
 
-async function cargarNoEvaluables(agregar = false) {
+async function cargarNoEvaluables(agregar = false, automatico = false) {
   const solicitud = ++solicitudNoEvaluables;
   const sesion = usuarioActivo;
   const offset = agregar ? offsetNoEvaluables : 0;
-  const resultados = await api(`alertas/no-evaluables?offset=${offset}`);
+  // En un refresco, conserva las páginas que el usuario ya abrió.
+  const limite = automatico ? Math.max(paginaTamano, offsetNoEvaluables) : paginaTamano;
+  const resultados = [];
+  for (let inicio = offset; inicio < offset + limite; inicio += paginaTamano) {
+    const pagina = await api(`alertas/no-evaluables?offset=${inicio}`);
+    resultados.push(...pagina);
+    if (pagina.length < paginaTamano) break;
+  }
   if (solicitud !== solicitudNoEvaluables || sesion !== usuarioActivo) return;
   listaNoEvaluables = agregar ? listaNoEvaluables.concat(resultados) : resultados;
   offsetNoEvaluables = offset + resultados.length;
-  el('no-evaluables-mas').hidden = resultados.length < paginaTamano;
+  el('no-evaluables-mas').hidden = resultados.length < limite;
   tabla('lista-no-evaluables', ['Fecha (Bolivia)', 'Operación', 'Regla', 'Tipo', 'Placa', 'Estación', 'Motivo'],
     listaNoEvaluables.map(r => [fechaVisible(r.fecha), r.operacion, r.regla, r.tipo, r.placa, r.estacion, r.motivo]),
     'No hay reglas no evaluables para mostrar.');

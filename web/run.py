@@ -21,6 +21,8 @@ def main():
             with db.connection() as conn:
                 row = db.rows(conn, "SELECT SYS_CONTEXT('USERENV','SERVER_HOST') servidor, SYS_CONTEXT('USERENV','CON_NAME') pdb FROM dual")[0]
                 # Confirma acceso al esquema, no solo al listener.
+                db.rows(conn, 'SELECT event_type,event_at FROM auth_access_log WHERE 1=0')
+                db.rows(conn, 'SELECT capacidad_aplicada_lt,id_unidad_capacidad FROM carga_vehicular WHERE 1=0')
                 db.rows(conn, 'SELECT id_usuario FROM usuario_sistema WHERE 1=0')
                 db.rows(conn, 'SELECT id_transaccion,idempotency_key,idempotency_fingerprint FROM transaccion WHERE 1=0')
                 db.rows(conn, 'SELECT id_alerta,id_usuario_responsable FROM alerta WHERE 1=0')

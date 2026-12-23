@@ -28,6 +28,9 @@ class Regla(Vigencia):
     combustible: int | None = Field(default=None, gt=0)
     categoria: int | None = Field(default=None, gt=0)
     periodo: int | None = Field(default=None, gt=0)
+    uso: int | None = Field(default=None, gt=0)
+    departamento: int | None = Field(default=None, gt=0)
+    zona: str | None = Field(default=None, max_length=10)
     umbral: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
     tipo_limite: str = Field(min_length=1, max_length=10)
     accion: str = Field(min_length=1, max_length=25)
@@ -206,6 +209,18 @@ def registrar_rutas(api, admin):
             conn.commit()
         return {'mensaje': 'Estado actualizado.'}
 
+    @api.patch('/reglas/{id_regla}/pausa')
+    def pausar_regla(id_regla: int, account=Depends(admin)):
+        with db.connection() as conn:
+            anterior = db.rows(conn, 'SELECT estado FROM regla WHERE id_regla=:id FOR UPDATE', id=id_regla)
+            if not anterior:
+                raise HTTPException(404, 'Regla no encontrada.')
+            if anterior[0]['estado'] != 'INACTIVA':
+                guardar(conn, "UPDATE regla SET estado='INACTIVA' WHERE id_regla=:id", id=id_regla)
+                auditar(conn, account, 'REGLA', 'UPDATE', id_regla, 'INACTIVA', anterior[0]['estado'])
+            conn.commit()
+        return {'mensaje': 'Regla pausada; sus alertas e historial se conservan.'}
+
     @api.get('/opciones')
     def opciones(account=Depends(admin)):
         with db.connection() as conn:
@@ -217,6 +232,8 @@ def registrar_rutas(api, admin):
                     ('tipo', 'tipo_regla', 'id_tipo_regla', 'codigo'),
                     ('categoria', 'tipo_vehiculo', 'id_tipo_vehiculo', 'nombre'),
                     ('periodo', 'tipo_periodo', 'id_tipo_periodo', 'nombre'),
+                    ('uso', 'tipo_uso', 'id_tipo_uso', 'nombre'),
+                    ('departamento', 'departamento', 'id_departamento', 'nombre'),
                 )
             }
 
@@ -291,7 +308,7 @@ def registrar_rutas(api, admin):
             with conn.cursor() as cur:
                 cur.callproc('validar_parametros_alerta', [data.tipo, data.periodo, data.umbral,
                     data.tipo_limite.strip().upper(), data.accion.strip().upper()])
-            alcance = dict(uso=None, departamento=None, zona=None)
+            alcance = dict(uso=data.uso, departamento=data.departamento, zona=data.zona)
             original = None
             if id_regla is not None:
                 registros = db.rows(conn, '''SELECT r.id_tipo_uso uso,r.id_departamento departamento,r.zona,r.version_num,
@@ -301,7 +318,8 @@ def registrar_rutas(api, admin):
                 if not registros:
                     raise HTTPException(404, 'Regla no encontrada.')
                 original = registros[0]
-                alcance = {clave: original[clave] for clave in alcance}
+                alcance = {clave: getattr(data, clave) if clave in data.model_fields_set else original[clave]
+                           for clave in alcance}
                 if original['alertas'] and not data.versionar:
                     raise HTTPException(409, 'Esta regla ya tiene alertas. Usa Nueva versión para conservar el historial.')
             conservar_combustibles = original is not None and original['combustibles'] > 1

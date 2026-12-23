@@ -7,7 +7,7 @@ BEGIN
   AND object_name IN ('V_DESPACHO_ESTACION','V_MOVIMIENTO_TANQUE');
  IF n<>2 THEN RAISE_APPLICATION_ERROR(-20862,'Falta instalar vistas validas de indicadores.'); END IF;
  SELECT COUNT(DISTINCT table_name) INTO n FROM user_tab_privs_made
- WHERE grantee='FUEL_WEB' AND privilege='SELECT'
+ WHERE grantee IN ('FUEL_WEB','FUEL_WEB_READ_R') AND privilege='SELECT'
  AND table_name IN ('V_DESPACHO_ESTACION','V_MOVIMIENTO_TANQUE',
    'ESTACION_SERVICIO','COMBUSTIBLE','UNIDAD_MEDIDA','TANQUE','MEDICION_TANQUE');
  IF n<>7 THEN RAISE_APPLICATION_ERROR(-20862,'Faltan permisos de lectura para FUEL_WEB en vistas o tablas de indicadores.'); END IF;

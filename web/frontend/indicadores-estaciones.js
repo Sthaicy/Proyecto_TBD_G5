@@ -1,7 +1,7 @@
 'use strict';
 
 const indicadoresEstaciones = (() => {
-  let version = 0, catalogosListos = false;
+  let version = 0, catalogosListos = false, seguirHoy = true;
   const nodo = id => document.getElementById(id);
   const dias = ['Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo'];
   const camposBalance = ['estacion','combustible','unidad','apertura','inicial_periodo','recibido','vendido','ajustes','cierre'];
@@ -13,7 +13,7 @@ const indicadoresEstaciones = (() => {
     const params = new URLSearchParams();
     for (const campo of ['desde','hasta','estacion','combustible']) {
       const v = nodo('ie-' + campo).value;
-      if (v) params.set(campo,v);
+      if (v && !(seguirHoy && ['desde','hasta'].includes(campo))) params.set(campo,v);
     }
     nodo('ie-estado').textContent = 'Consultando indicadores de estaciones…';
     nodo('ie-resultados').hidden = true;
@@ -51,13 +51,16 @@ const indicadoresEstaciones = (() => {
     }
   }
   function limpiar() {
-    version++; catalogosListos = false;
+    version++; catalogosListos = false; seguirHoy = true;
     nodo('ie-filtros').reset();
     nodo('ie-estacion').replaceChildren(new Option('Todos',''));
     nodo('ie-combustible').replaceChildren(new Option('Todos',''));
     nodo('ie-resultados').hidden = true;
     nodo('ie-estado').textContent = '';
   }
+  for (const campo of ['desde','hasta']) nodo('ie-' + campo).addEventListener('change', () => {
+    seguirHoy = !nodo('ie-desde').value && !nodo('ie-hasta').value;
+  });
   nodo('ie-filtros').addEventListener('submit', event => { event.preventDefault(); cargar(); });
   return { cargar, limpiar };
 })();

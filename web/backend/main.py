@@ -76,6 +76,16 @@ async def oracle_error(request, exc):
     code = getattr(error, 'code', 0)
     full_code, hint = describe_error(exc)
     log.error('Oracle error %s: %s', full_code, hint)
+    motivos = {
+        20114: 'La regla o referencia ya tiene historial. Crea una nueva versión; para detenerla usa Pausar.',
+        20116: 'La fecha final excluiría operaciones históricas. Usa una vigencia posterior.',
+        20231: 'Parámetros de regla incompatibles: revisa tipo, acción, período, unidad y umbral.',
+        20232: 'No se pudo evaluar la carga: faltan datos de la operación o su contexto.',
+        20010: 'El precio no está vigente en la fecha de la carga. Actualiza el cobro.',
+        20011: 'La vigencia del precio excluiría ventas históricas. Elige otra fecha.',
+    }
+    if code in motivos:
+        return JSONResponse({'detail': motivos[code]}, status_code=409)
     if code in (1, 2290, 2291, 2292, 1400, 1407) or 20000 <= code <= 20999:
         return JSONResponse({'detail': 'Oracle rechazó la operación. Comprueba relaciones, vigencias, capacidad y valores.'}, status_code=409)
     return JSONResponse({'detail': f'{full_code}: {hint}'}, status_code=503)
@@ -133,6 +143,19 @@ def huella_idempotencia(data, user_id):
     return hashlib.sha256(contenido.encode()).hexdigest()
 
 
+def resumen_evaluacion(cursor, tx):
+    cursor.execute('''SELECT tr.codigo,a.nivel,a.valor_observado,a.valor_umbral_aplicado
+        FROM alerta a JOIN regla r ON r.id_regla=a.id_regla
+        JOIN tipo_regla tr ON tr.id_tipo_regla=r.id_tipo_regla WHERE a.id_transaccion=:tx
+        ORDER BY a.id_alerta''', tx=tx)
+    alertas = [dict(tipo=r[0], nivel=r[1], observado=r[2], umbral=r[3]) for r in cursor.fetchall()]
+    cursor.execute('''SELECT tr.codigo,ev.motivo FROM evaluacion_regla ev
+        JOIN regla r ON r.id_regla=ev.id_regla JOIN tipo_regla tr ON tr.id_tipo_regla=r.id_tipo_regla
+        WHERE ev.id_transaccion=:tx ORDER BY ev.id_evaluacion''', tx=tx)
+    no_evaluables = [dict(tipo=r[0], motivo=r[1]) for r in cursor.fetchall()]
+    return dict(alertas=alertas, no_evaluables=no_evaluables)
+
+
 def resultado_venta_existente(cursor, key, fingerprint):
     cursor.execute(IDEMPOTENT_SALE_SQL, key=key)
     row = cursor.fetchone()
@@ -148,6 +171,7 @@ def resultado_venta_existente(cursor, key, fingerprint):
         'alertas_generadas': int(row[7]), 'aceptado': row[9] == 'DESPACHADA',
         'estado_despacho': row[9], 'exceso_capacidad': exceso_capacidad,
         'alerta_capacidad': bool(row[8]),
+        **resumen_evaluacion(cursor, int(row[0])),
     }
 
 
@@ -555,6 +579,7 @@ def registrar(data: Carga, account=Depends(user)):
                     tx=tx, comb=ctx['combustible'], tarifa=tramo['tarifa'], precio=tramo['precio'],
                     regla=resultado['regla'], cantidad=tramo['cantidad'], unitario=tramo['precio_bs'], monto=tramo['monto_bs'])
             alertas_generadas = evaluar(cur, tx)
+            resumen = resumen_evaluacion(cur, tx)
             alerta_capacidad = False
             if exceso_capacidad:
                 alertas_capacidad = db.rows(conn, '''SELECT COUNT(*) total
@@ -566,7 +591,7 @@ def registrar(data: Carga, account=Depends(user)):
     return {'id': tx, 'monto_bs': resultado['total_bs'], 'fecha': fecha_registrada,
             'alertas_generadas': alertas_generadas, 'aceptado': True,
             'estado_despacho': 'DESPACHADA', 'exceso_capacidad': exceso_capacidad,
-            'alerta_capacidad': alerta_capacidad}
+            'alerta_capacidad': alerta_capacidad, **resumen}
 
 
 @app.get('/api/alertas')

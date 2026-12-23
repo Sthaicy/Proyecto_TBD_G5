@@ -1,3 +1,4 @@
+import secrets
 """Validación opt-in del lote definitivo, SOLO en esquemas temporales locales."""
 import json
 import os
@@ -85,7 +86,7 @@ def test_interfaz_historial_y_venta_nueva(oracle):
         data={'vehiculo':vehicle,'surtidor':pump,'cantidad':'40'}
         quote=operator.post('/api/cargas/cotizacion',headers=HEADERS,json=data)
         assert quote.status_code==200,quote.text
-        response=operator.post('/api/cargas',headers=HEADERS,json={**data,'cotizacion':quote.json()['cotizacion']})
+        response=operator.post('/api/cargas',headers=HEADERS,json={**data,'cotizacion':quote.json()['cotizacion'],'idempotency_key':secrets.token_hex(16)})
         assert response.status_code==201,response.text
         assert response.json()['alertas_generadas']==(1 if i==2 else 0)
         ids.append(response.json()['id'])
@@ -95,7 +96,7 @@ def test_interfaz_historial_y_venta_nueva(oracle):
     assert evidence[0]['valor_observado']==120 and evidence[0]['valor_umbral_aplicado']==100
     history=auditor.get(f"/api/alertas/{alert['id']}/historial").json()
     assert history[0]['actor']=='operador.cbba'
-    assert login('analista.prueba').get('/api/alertas').status_code==200
+    assert login('analista.prueba').get('/api/alertas').status_code==403
     assert operator.get('/api/alertas').status_code==403
 
 

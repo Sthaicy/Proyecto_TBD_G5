@@ -193,3 +193,26 @@ espacio libre mínimo y muestras con error de Docker. Distingue tiempo muestread
 huecos entre registros; no agrega discos, particiones ni interfaces superpuestas.
 No ejecuta carga ni configura servicios. La prueba de carga y las mediciones de
 Oracle se documentan por separado; resumir un archivo no demuestra optimización SQL.
+
+## Flujo consolidado de reglas, cargas y alertas
+
+La actualización de esta entrega es `sql/21_actualizar_flujo_alertas.sql`.
+Conserva operaciones y cuentas; instala los objetos, permisos y conciliación de
+ambas ramas. `sql/22_preparar_defensa.sql` añade datos sintéticos identificados para
+los escenarios, sin reemplazar el lote actual. `sql/23_preparar_trayectos_defensa.sql`
+importa los antecedentes geográficos; `sql/24_verificar_defensa.sql` es de lectura.
+Consultar [instalación y comprobaciones](deploy/ACTUALIZACION_FLUJO.md) antes de aplicar.
+
+La interfaz configura unidades, acciones y períodos según la regla, admite alcance
+por categoría, uso, departamento y zona, y permite pausar sin borrar evidencias.
+La carga informa los tipos de alerta y las reglas no evaluables. El bloqueo físico
+rechaza cantidades superiores a la capacidad registrada; el aviso preventivo puede
+configurarse al 80%. CAPACIDAD_ACUMULADA evalúa varias cargas y es independiente.
+Las referencias y precios de demostración no representan normativa oficial.
+
+Para verificar los escenarios en una instalación Oracle **local temporal**, con
+acceso a Docker y el entorno virtual, `python scripts/probar_oracle_local.py motor`
+incluye las pruebas de los archivos de preparación y de los tipos de regla. Crea
+cuentas temporales TBD_MT_/TBD_MW_ y las retira al terminar; nunca usarlo en Azure.
+Las pruebas locales sin Oracle se ejecutan como antes; la suite omite explícitamente
+los casos de Oracle si no se proporcionó la configuración temporal.

@@ -14,6 +14,7 @@ const territorio = (() => {
   const etiqueta = e => e.nombre + ' · ' + e.municipio + ' · ' + e.codigo;
   const fecha = d => d.toISOString().slice(0, 10);
   const inicio = [[-22.9, -69.7], [-9.6, -57.4]];
+  let seguirHoy = true;
   let mapa, puntos, estaciones = [], estacion, bomba = '', datos, ultimaConsulta, version = 0, versionMapa = 0;
   const opcion = (nombre, valor) => new Option(nombre, valor);
 
@@ -218,7 +219,7 @@ const territorio = (() => {
     nodo('ficha-mapa').textContent = estacion ? [estacion.codigo,estacion.departamento,estacion.municipio,estacion.estado,
       estacion.alertas + ' alertas activas'].join(' · ') : '';
     const params = new URLSearchParams({dias: nodo('mapa-dias').value});
-    if (nodo('mapa-hasta').value) params.set('hasta',nodo('mapa-hasta').value);
+    if (!seguirHoy && nodo('mapa-hasta').value) params.set('hasta',nodo('mapa-hasta').value);
     if (estacion) params.set('estacion',estacion.id);
     if (bomba) params.set('surtidor',bomba);
     if (params.toString() !== ultimaConsulta) {
@@ -271,7 +272,7 @@ const territorio = (() => {
   }
   function limpiar() {
     ampliar(false);
-    version++; versionMapa++;
+    version++; versionMapa++; seguirHoy = true;
     estacion = datos = ultimaConsulta = undefined; estaciones = []; bomba = '';
     mapa?.remove(); mapa = puntos = null;
     nodo('mapa-buscar').value = nodo('mapa-riesgo').value = nodo('mapa-hasta').value = '';
@@ -292,7 +293,8 @@ const territorio = (() => {
   nodo('mapa-estacion').onchange = e => seleccionar(estaciones.find(s => String(s.id) === e.target.value));
   nodo('mapa-bomba').onchange = e => elegirBomba(e.target.value);
   nodo('regla-operaciones-modo').onchange = renderReglas;
-  nodo('mapa-dias').onchange = nodo('mapa-hasta').onchange = nodo('analitica-reintentar').onclick = cargarDetalle;
+  nodo('mapa-dias').onchange = nodo('analitica-reintentar').onclick = cargarDetalle;
+  nodo('mapa-hasta').onchange = () => { seguirHoy = !nodo('mapa-hasta').value; cargarDetalle(); };
   nodo('mapa-unidad').onchange = serie;
   nodo('centrar-mapa').onclick = () => mapa?.fitBounds(inicio);
   function ampliar(activo) {

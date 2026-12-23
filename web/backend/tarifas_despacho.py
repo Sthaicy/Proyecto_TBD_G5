@@ -60,6 +60,9 @@ def cotizar(conn, data, estacion):
     if len(filas) != 1:
         raise HTTPException(409, 'Verifica la titularidad vigente, el vehículo y el surtidor de tu estación.')
     ctx = filas[0]
+    if ctx['unidad'] == 'L' and ctx.get('capacidad') is not None and data.cantidad > Decimal(str(ctx['capacidad'])):
+        raise HTTPException(409, f'La carga supera la capacidad registrada de {ctx["capacidad"]} L. '
+                                 'Reduce la cantidad; no se registró ningún despacho.')
 
     subsidio = Decimal(0)
     id_regla = None

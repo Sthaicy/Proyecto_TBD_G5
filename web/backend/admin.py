@@ -79,7 +79,7 @@ MODULOS = {
         SELECT r.id_regla id,r.descripcion,tr.codigo tipo,tr.categoria categoria_regla,
             tp.nombre periodo,tv.nombre alcance,r.valor_limite umbral,tr.unidad_valor unidad,
             r.tipo_limite,r.accion,r.vigente_desde,r.vigente_hasta,r.estado,
-            r.id_tipo_regla,r.id_tipo_periodo,r.id_tipo_vehiculo,
+            r.id_tipo_regla,r.id_tipo_periodo,r.id_tipo_vehiculo,r.id_tipo_uso,r.id_departamento,
             (SELECT CASE WHEN COUNT(*)=1 THEN MIN(rc.id_combustible) END
                 FROM regla_combustible rc WHERE rc.id_regla=r.id_regla) id_combustible,
             (SELECT COUNT(*) FROM regla_combustible rc WHERE rc.id_regla=r.id_regla) combustibles_asociados,

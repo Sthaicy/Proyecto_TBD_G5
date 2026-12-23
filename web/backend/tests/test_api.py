@@ -185,14 +185,14 @@ def test_frontend_revalidates_html_and_updated_scripts(client):
     page = client.get('/')
     assert page.status_code == 200
     assert page.headers['Cache-Control'] == 'no-cache'
-    for asset in ('admin.js?v=8', 'operador.js?v=11', 'mapa.js?v=2',
-                  'indicadores-estaciones.js?v=1', 'app.js?v=12'):
+    for asset in ('admin.js?v=9', 'operador.js?v=12', 'mapa.js?v=3',
+                  'indicadores-estaciones.js?v=2', 'app.js?v=13'):
         assert f'src="{asset}"' in page.text
         script = client.get('/' + asset)
         assert script.status_code == 200
         assert script.headers['Cache-Control'] == 'no-cache'
     assert 'X-Content-Type-Options' in page.headers
-    assert page.text.index('src="indicadores-estaciones.js?v=1"') < page.text.index('src="app.js?v=12"')
+    assert page.text.index('src="indicadores-estaciones.js?v=2"') < page.text.index('src="app.js?v=13"')
 
 
 @pytest.mark.parametrize('name', ['operador', 'supervisor', 'analista'])
@@ -396,7 +396,7 @@ class Cursor:
         return Output(value)
     def execute(self, sql, *args, **kwargs):
         self.conn.sql.append(sql)
-        self.conn.calls.append((sql, kwargs))
+        self.conn.calls.append((sql, {**(args[0] if args and isinstance(args[0], dict) else {}), **kwargs}))
         if sql.startswith('INSERT INTO transaccion') and self.conn.insert_error:
             raise self.conn.insert_error
         if self.conn.fail_detail and sql.startswith('INSERT INTO detalle'):
@@ -409,6 +409,7 @@ class Cursor:
             for output, value in zip(parameters[1:], (self.conn.station[0], self.conn.unit, self.conn.stock)):
                 output.value = value
                 output.list_result = False
+    def fetchall(self): return []
     def fetchone(self):
         if self.conn.calls[-1][0].startswith('SELECT t.id_transaccion,t.fecha_hora'):
             if self.conn.idempotent_rows:
@@ -798,26 +799,41 @@ def test_insufficient_tank_stock_rejects_dispatch_before_writing(client):
     cotizar.assert_not_called()
 
 
-def test_dispatch_over_capacity_can_be_quoted_and_saved(client):
+def test_dispatch_over_capacity_is_rejected_before_any_insert(client):
     role('operador'); conn = Connection()
     contexto = {'capacidad': 20, 'beneficio': None, 'unidad': 'L', 'combustible': 1, 'persona': 2}
-    precio = {'codigo': 'INTERNACIONAL', 'id': 1, 'tarifa': 1, 'precio_bs': 5}
     datos = {'vehiculo': 1, 'surtidor': 1, 'cantidad': '20.01'}
-    with use_connection(conn), patch.object(main.db, 'rows', side_effect=[
-        [contexto], [precio], [contexto], [precio], [{'total': 1}]
-    ]), patch.object(main, 'evaluar', return_value=1):
-        cotizacion = client.post('/api/cargas/cotizacion', headers=HEADERS, json=datos)
-        assert cotizacion.status_code == 200
-        assert float(cotizacion.json()['total_bs']) == 100.05
+    with use_connection(conn), patch.object(main.db, 'rows', return_value=[contexto]), \
+         patch.object(main, 'evaluar') as motor:
+        quote = client.post('/api/cargas/cotizacion', headers=HEADERS, json=datos)
         response = client.post('/api/cargas', headers=HEADERS,
-            json={**datos, 'cotizacion': cotizacion.json()['cotizacion'], 'idempotency_key': 'a' * 32})
-    assert response.status_code == 201
-    assert response.json()['alertas_generadas'] == 1
-    assert response.json()['aceptado'] is True
-    assert response.json()['estado_despacho'] == 'DESPACHADA'
-    assert response.json()['exceso_capacidad'] is True
-    assert response.json()['alerta_capacidad'] is True
+            json={**datos, 'cotizacion': 'a'*64, 'idempotency_key': 'a'*32})
+    assert quote.status_code == response.status_code == 409
+    assert 'capacidad' in response.json()['detail']
+    assert conn.commits == 0
+    assert not any(sql.startswith('INSERT') for sql in conn.sql)
+    motor.assert_not_called()
+
+
+def test_rule_pause_keeps_alerts_and_audits_actor(client):
+    role('administrador'); conn = Connection()
+    with use_connection(conn), patch.object(main.db, 'rows', return_value=[{'estado':'ACTIVA'}]):
+        response = client.patch('/api/admin/reglas/42/pausa', headers=HEADERS)
+    assert response.status_code == 200
     assert conn.commits == 1
+    assert any("UPDATE regla SET estado='INACTIVA'" in s for s in conn.sql)
+    assert not any(s.startswith('DELETE') for s in conn.sql)
+    evento = next(c for c in conn.calls if c[0].startswith('INSERT INTO auditoria'))
+    assert evento[1]['usuario'] == 7 and evento[1]['registro'] == '42'
+
+
+@pytest.mark.parametrize('perfil', ['operador','supervisor','analista'])
+def test_only_admin_can_pause_rule(client, perfil):
+    role(perfil)
+    with patch.object(main.db, 'connection') as connection:
+        response = client.patch('/api/admin/reglas/42/pausa', headers=HEADERS)
+    assert response.status_code == 403
+    connection.assert_not_called()
 
 
 def test_dispatch_alert_is_committed_with_sale(client):

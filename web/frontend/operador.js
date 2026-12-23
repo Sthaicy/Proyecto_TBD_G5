@@ -153,7 +153,7 @@ function actualizarMonto() {
   const cantidad = input.valueAsNumber;
   el('unidad-oferta').textContent = oferta ? `Unidad: ${oferta.unidad}` : '';
   const aviso = oferta?.capacidad && cantidad > oferta.capacidad
-    ? `La cantidad supera la capacidad registrada de ${formato.format(oferta.capacidad)} L. Verifica la cantidad antes de confirmar.` : '';
+    ? `La cantidad supera la capacidad registrada de ${formato.format(oferta.capacidad)} L. El despacho será rechazado.` : '';
   el('alerta-capacidad').textContent = aviso;
   const boton = el('registro').querySelector('[type="submit"]');
   boton.disabled = true;
@@ -225,7 +225,11 @@ async function registrarDespacho() {
       : resultado.exceso_capacidad
         ? 'Exceso de capacidad aceptado, pero la regla activa no generó alerta de fiscalización.'
         : '';
-    estado.textContent = `Despacho ${resultado.id} aceptado y despachado. ${capacidad} Total: ${formatoBs.format(resultado.monto_bs)} Bs. Alertas generadas: ${resultado.alertas_generadas ?? 0}.`;
+    const tipos = (resultado.alertas || []).map(a => `${a.tipo} (${a.nivel})`).join(', ');
+    const pendientes = (resultado.no_evaluables || []).map(a => `${a.tipo}: ${a.motivo}`).join(' · ');
+    estado.textContent = `Despacho ${resultado.id} guardado. ${capacidad} Total: ${formatoBs.format(resultado.monto_bs)} Bs. Alertas: ${resultado.alertas_generadas ?? 0}. `
+      + (tipos ? `Detectadas: ${tipos}. ` : 'No se detectó exceso en las reglas evaluables; verifica su vigencia si esperabas una alerta. ')
+      + (pendientes ? `Reglas sin evaluar: ${pendientes}` : '');
     el('registro').elements.cantidad.value = '';
     actualizarMonto();
   } catch (error) {

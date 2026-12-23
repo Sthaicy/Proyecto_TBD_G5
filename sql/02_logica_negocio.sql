@@ -28,7 +28,8 @@ MERGE INTO tipo_regla t USING (
  SELECT 'MULTIPLES_ESTACIONES' codigo,'ESTACIONES' unidad,'Numero de estaciones distintas por vehiculo y ventana' descripcion FROM dual UNION ALL
  SELECT 'CAPACIDAD_ACUMULADA','PORCENTAJE','Porcentaje de capacidad adquirido en una ventana; 200 equivale al doble' FROM dual UNION ALL
  SELECT 'CONSUMO_ESPERADO','PORCENTAJE','Porcentaje adicional sobre referencia ficticia por categoria, uso y cilindrada' FROM dual UNION ALL
- SELECT 'CONCENTRACION_PROPIETARIO','LITROS','Litros adquiridos por una persona con varios vehiculos en una ventana' FROM dual
+ SELECT 'CONCENTRACION_PROPIETARIO','LITROS','Litros adquiridos por una persona con varios vehiculos en una ventana' FROM dual UNION ALL
+ SELECT 'CUPO_SUBVENCIONADO','LITROS','Cupo subvencionado por vehiculo; el excedente cambia de tarifa' FROM dual
 ) s ON(t.codigo=s.codigo)
 WHEN NOT MATCHED THEN INSERT(codigo,categoria,unidad_valor,descripcion)
  VALUES(s.codigo,'ANOMALIA',s.unidad,s.descripcion);
@@ -90,7 +91,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE evaluar_alertas_venta(p_tx IN NUMBER,p_generadas OUT NUMBER)
 AUTHID DEFINER AS
- v_veh NUMBER; v_persona NUMBER; v_fecha TIMESTAMP; v_comb NUMBER; v_cantidad NUMBER;
+ v_veh NUMBER; v_persona NUMBER; v_titular NUMBER; v_fecha TIMESTAMP; v_comb NUMBER; v_cantidad NUMBER;
  v_cap NUMBER; v_unidad NUMBER; v_simbolo VARCHAR2(10); v_tipo NUMBER; v_uso NUMBER;
  v_cilindrada NUMBER; v_departamento NUMBER; v_zona VARCHAR2(10); v_municipio NUMBER;
  v_inicio TIMESTAMP; v_observado NUMBER; v_umbral NUMBER; v_alerta NUMBER; v_ref NUMBER;
@@ -109,6 +110,12 @@ BEGIN
  JOIN surtidor s ON s.id_surtidor=t.id_surtidor JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
  JOIN municipio m ON m.id_municipio=e.id_municipio
  WHERE t.id_transaccion=p_tx AND t.estado_despacho='DESPACHADA';
+ -- La titularidad se resuelve en la fecha de la operación, no por el comprador.
+ BEGIN
+  SELECT id_persona INTO v_titular FROM registro_ruat WHERE id_vehiculo=v_veh
+   AND fecha_inicio<=v_fecha AND(fecha_fin IS NULL OR fecha_fin>v_fecha);
+ EXCEPTION WHEN NO_DATA_FOUND THEN v_titular:=NULL;
+ END;
  -- Mismo orden de bloqueo que el backend: vehiculo, despues persona.
  SELECT id_vehiculo INTO v_dummy FROM vehiculo WHERE id_vehiculo=v_veh FOR UPDATE;
  SELECT id_persona INTO v_dummy FROM persona WHERE id_persona=v_persona FOR UPDATE;
@@ -171,18 +178,23 @@ BEGIN
      v_unidad_eval:=v_unidad_conteo;
     END IF;
    WHEN 'MAX_VEHICULOS' THEN
-    IF v_unidad_conteo IS NULL THEN v_motivo:='No está configurada una unidad de conteo.';
+    IF v_titular IS NULL THEN v_motivo:='No hay titularidad vigente para la operación.';
+    ELSIF v_unidad_conteo IS NULL THEN v_motivo:='No está configurada una unidad de conteo.';
     ELSE
      SELECT COUNT(DISTINCT id_vehiculo) INTO v_observado FROM registro_ruat
-     WHERE id_persona=v_persona AND fecha_inicio<=v_fecha AND(fecha_fin IS NULL OR fecha_fin>v_fecha);
+     WHERE id_persona=v_titular AND fecha_inicio<=v_fecha AND(fecha_fin IS NULL OR fecha_fin>v_fecha);
      v_unidad_eval:=v_unidad_conteo;
     END IF;
    WHEN 'CONCENTRACION_PROPIETARIO' THEN
-    IF v_simbolo='L' THEN
+    IF v_titular IS NULL THEN v_motivo:='No hay titularidad vigente para la operación.';
+    ELSIF v_simbolo='L' THEN
      SELECT COUNT(DISTINCT cv.id_vehiculo),NVL(SUM(d.cantidad),0) INTO v_num,v_observado
      FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
      JOIN detalle_transaccion d ON d.id_transaccion=t.id_transaccion
-     WHERE t.id_persona=v_persona AND t.estado_despacho='DESPACHADA' AND d.id_combustible=v_comb
+     WHERE EXISTS (SELECT 1 FROM registro_ruat rr WHERE rr.id_vehiculo=cv.id_vehiculo
+      AND rr.id_persona=v_titular AND rr.fecha_inicio<=t.fecha_hora
+      AND(rr.fecha_fin IS NULL OR rr.fecha_fin>t.fecha_hora))
+     AND t.estado_despacho='DESPACHADA' AND d.id_combustible=v_comb
      AND t.fecha_hora>v_inicio AND(t.fecha_hora<v_fecha OR(t.fecha_hora=v_fecha AND t.id_transaccion<=p_tx));
      IF v_num<2 THEN v_observado:=NULL; v_motivo:='No hay operaciones de al menos dos vehículos del titular en el período.';
      END IF;
@@ -268,7 +280,9 @@ BEGIN
     INSERT INTO alerta_operacion(id_alerta,id_transaccion)
     SELECT v_alerta,t.id_transaccion FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
     WHERE t.estado_despacho='DESPACHADA'
-     AND ((r.codigo='CONCENTRACION_PROPIETARIO' AND t.id_persona=v_persona) OR
+     AND ((r.codigo='CONCENTRACION_PROPIETARIO' AND EXISTS (
+       SELECT 1 FROM registro_ruat rr WHERE rr.id_vehiculo=cv.id_vehiculo AND rr.id_persona=v_titular
+       AND rr.fecha_inicio<=t.fecha_hora AND(rr.fecha_fin IS NULL OR rr.fecha_fin>t.fecha_hora))) OR
           (r.codigo<>'CONCENTRACION_PROPIETARIO' AND cv.id_vehiculo=v_veh))
      AND (r.codigo='GEOLOCALIZACION' OR t.id_combustible=v_comb)
      AND ((r.codigo IN ('CAPACIDAD_TANQUE','MAX_VEHICULOS') AND t.id_transaccion=p_tx)

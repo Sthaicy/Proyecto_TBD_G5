@@ -16,5 +16,6 @@ END;
 @@06_registro_accesos.sql
 @@07_idempotencia_ventas.sql
 @@actualizar_infraestructura.sql
+@@20_unificar_signo_conciliacion.sql
 COMMIT;
 PROMPT Actualizacion integrada terminada. Se conservaron datos y cuentas.
