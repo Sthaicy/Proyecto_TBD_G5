@@ -1,5 +1,23 @@
 # Actualizar el flujo sin reemplazar la base compartida
 
+## Opción de una sola ejecución
+
+Después de copiar la carpeta `sql/` completa y cumplir el respaldo y la detención
+de clientes indicados abajo, entrar como FUEL_APP en FREEPDB1 y ejecutar:
+
+```sql
+@/workspace/sql/25_instalar_y_preparar_defensa.sql
+```
+
+Esta entrada ejecuta, en orden, los archivos 21, 22, 23 y 24: actualización,
+datos de demostración, antecedentes de trayectos y verificación. No hace falta
+ejecutarlos nuevamente por separado si se usa esta opción. Las secciones siguientes
+permiten realizar cada etapa por separado, por ejemplo para preparar los trayectos
+justo antes de la defensa. Revisar el resultado de las consultas de verificación.
+Las reglas se crean en la interfaz y las alertas se disparan al confirmar nuevas
+cargas. El antecedente geográfico pierde utilidad cuando transcurre el tiempo mínimo
+del trayecto; repetir la preparación no cambia su fecha ni reinicia ensayos anteriores.
+
 Esta entrega conserva datos, cuentas, contraseñas, volumen y estación del operador.
 La aplicación continúa en el equipo local. No ejecutar `actualizar_base.sql`,
 `reemplazar_datos.sql`, `01_schema.sql` ni los instaladores de usuarios existentes.
