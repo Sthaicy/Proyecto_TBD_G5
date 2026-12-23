@@ -229,6 +229,22 @@ def test_falta_de_stock_no_registra_venta(oracle):
     assert scalar(conn,'SELECT COUNT(*) FROM transaccion WHERE idempotency_key=:key',key=key)==0
 
 
+def test_conciliacion_es_fisico_menos_teorico(oracle):
+    conn=oracle['conn']
+    diferencias=[]
+    for cantidad_fisica in (90,110):
+        surtidor=crear_surtidor_prueba(conn,100)
+        tanque=scalar(conn,'SELECT id_tanque FROM surtidor WHERE id_surtidor=:id',id=surtidor)
+        with conn.cursor() as cur:
+            cur.execute('''INSERT INTO medicion_tanque(id_tanque,fecha_hora,cantidad,observacion)
+                VALUES(:tanque,LOCALTIMESTAMP,:cantidad,'QA signo físico menos teórico')''',
+                tanque=tanque,cantidad=cantidad_fisica)
+        conn.commit()
+        diferencias.append(scalar(conn,
+            'SELECT diferencia FROM v_conciliacion_tanque WHERE id_tanque=:id',id=tanque))
+    assert diferencias == [-10,10]
+
+
 def test_ventas_concurrentes_respetan_stock_compartido(oracle):
     from concurrent.futures import ThreadPoolExecutor
 

@@ -28,7 +28,8 @@ const nombresCampos = {
   creador: 'Creada por', regla_anterior: 'Regla anterior', real: 'Cantidad despachada',
   real_comparable: 'Real con referencia', esperado: 'Esperado', sin_referencia: 'Real sin referencia',
   ventanas: 'Ventanas con referencia', q: 'Texto de búsqueda', nota: 'Observación',
-  id_tanque: 'Tanque', fecha_hora: 'Fecha y hora (Bolivia)', diferencia: 'Diferencia de conciliación',
+  id_tanque: 'Tanque', fecha_hora: 'Fecha y hora (Bolivia)',
+  diferencia: 'Diferencia físico - teórico (negativo = faltante)',
   saldo_teorico: 'Saldo teórico', ultima_medicion: 'Última medición', documento: 'N.º de documento',
   motivo: 'Motivo del ajuste', entidad: 'Proveedor', tanque: 'Código de tanque',
 };
@@ -286,7 +287,7 @@ function prepararInventario() {
     <div class="section-head"><h1 id="titulo-inventario" tabindex="-1">Inventario de tanques</h1></div>
     <article class="card">
       <h2>Existencias y conciliación</h2>
-      <p class="muted">El saldo teórico suma stock inicial, recepciones y ajustes, y resta despachos.</p>
+      <p class="muted">La diferencia es físico menos teórico a la fecha de medición: negativo indica faltante y positivo sobrante.</p>
       <div id="inventario-tanques"></div>
     </article>
     <article class="card">
@@ -373,7 +374,7 @@ async function cargarInventario(offset = estadoInventario.offset) {
     const tanques = opciones.tanques;
     tabla('inventario-tanques',
       ['Estación', 'Código ANH', 'Tanque', 'Combustible', 'Saldo teórico', 'Capacidad',
-        'Última medición', 'Diferencia de conciliación'],
+        'Última medición', 'Diferencia físico - teórico (negativo = faltante)'],
       tanques.map(t => [t.estacion, t.codigo_estacion, t.tanque, t.combustible,
         cantidadInventario(t.saldo_teorico, t.unidad), cantidadInventario(t.capacidad, t.unidad),
         fechaVisible(t.fecha_ultima_medicion), cantidadInventario(t.diferencia, t.unidad)]),

@@ -56,6 +56,46 @@ def test_private_routes_require_session(client):
     assert client.get('/api/dashboard').status_code == 401
 
 
+@pytest.mark.parametrize('name, status', [
+    ('administrador', 200),
+    ('operador', 403),
+    ('supervisor', 200),
+    ('analista', 200),
+])
+def test_dashboard_permissions_match_visible_roles(client, name, status):
+    role(name)
+    if status == 403:
+        with patch.object(main.db, 'connection') as connection:
+            response = client.get('/api/dashboard')
+        connection.assert_not_called()
+    else:
+        conn = Connection()
+        with use_connection(conn), patch.object(main.db, 'rows', side_effect=[
+            [{'cargas': 0, 'pendientes': 0, 'operaciones': 0}], [], [], [],
+        ]):
+            response = client.get('/api/dashboard')
+    assert response.status_code == status
+
+
+@pytest.mark.parametrize('name, status', [
+    ('administrador', 200),
+    ('operador', 403),
+    ('supervisor', 200),
+    ('analista', 403),
+])
+def test_web_access_log_permissions_match_visible_roles(client, name, status):
+    role(name)
+    if status == 403:
+        with patch.object(main.db, 'connection') as connection:
+            response = client.get('/api/admin/listados/accesos_web')
+        connection.assert_not_called()
+    else:
+        conn = Connection()
+        with use_connection(conn), patch.object(main.db, 'rows', return_value=[]):
+            response = client.get('/api/admin/listados/accesos_web')
+    assert response.status_code == status
+
+
 def test_dashboard_analisis_incluye_nueve_indicadores_y_conteos_explicitos(client):
     role('supervisor')
     conn = Connection()
@@ -69,8 +109,34 @@ def test_dashboard_analisis_incluye_nueve_indicadores_y_conteos_explicitos(clien
         response = client.get('/api/dashboard/analisis', params={'dias': 7, 'estacion': 14, 'surtidor': 5})
     assert response.status_code == 200, response.text
     data = response.json()
+    assert {'kpis', 'surtidores', 'alertas', 'categorias', 'volumen', 'operaciones',
+            'cilindradas', 'dias_alerta', 'propietarios', 'reglas', 'volumen_estaciones',
+            'inventario', 'actividad', 'vehiculos', 'capacidad_doble'} <= data.keys()
     assert {'propietarios', 'reglas', 'volumen_estaciones', 'inventario', 'actividad',
             'vehiculos', 'capacidad_doble'} <= data.keys()
+    calls = rows.call_args_list
+    for index in (2, 3, 4, 5, 8, 9, 10, 13, 14, 15):
+        assert calls[index].kwargs['estacion'] == 14
+        assert calls[index].kwargs['surtidor'] == 5
+    for index in (2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15):
+        assert 'desde' in calls[index].kwargs
+        assert 'fin' in calls[index].kwargs
+    assert calls[5].kwargs['base'] < calls[5].kwargs['fin']
+    assert (calls[2].kwargs['fin'] - calls[2].kwargs['desde']).days == 7
+    assert (calls[2].kwargs['desde'] - calls[5].kwargs['base']).days == 28
+    for index in (3, 4):
+        assert 'a.fecha>=:desde AND a.fecha<:fin' in calls[index].args[1]
+    for index in (6, 7, 11, 12):
+        sql = calls[index].args[1]
+        assert 'estacion' not in calls[index].kwargs and 'surtidor' not in calls[index].kwargs
+        assert ':estacion' not in sql and ':surtidor' not in sql
+    assert 'um.simbolo unidad' in calls[6].args[1]
+    assert 'um.simbolo unidad' in calls[8].args[1]
+    assert 'um.simbolo unidad' in calls[9].args[1]
+    assert 'PARTITION BY unidad' in calls[11].args[1]
+    assert "um.simbolo='L'" in calls[12].args[1]
+    assert ':estacion IS NULL OR ta.id_estacion=:estacion' in calls[9].args[1]
+    assert ':surtidor IS NULL OR EXISTS' in calls[9].args[1]
     rules_sql = rows.call_args_list[7].args[1]
     assert 'COUNT(DISTINCT id_alerta) alertas' in rules_sql
     assert 'COUNT(DISTINCT id_transaccion) operaciones_principales' in rules_sql
@@ -119,7 +185,7 @@ def test_frontend_revalidates_html_and_updated_scripts(client):
     page = client.get('/')
     assert page.status_code == 200
     assert page.headers['Cache-Control'] == 'no-cache'
-    for asset in ('admin.js?v=7', 'operador.js?v=11', 'mapa.js?v=2', 'app.js?v=12'):
+    for asset in ('admin.js?v=8', 'operador.js?v=11', 'mapa.js?v=2', 'app.js?v=12'):
         assert f'src="{asset}"' in page.text
         script = client.get('/' + asset)
         assert script.status_code == 200

@@ -33,6 +33,7 @@ normativa oficial ni mediciones reales de consumo.
 | `sql/06_registro_accesos.sql` | Creación idempotente del registro de accesos en bases existentes. |
 | `sql/07_idempotencia_ventas.sql` | Clave única para evitar abastecimientos duplicados en reintentos. |
 | `sql/08_seguimiento_alertas.sql` | Severidades, resultados no evaluables y asignación de responsables. |
+| `sql/20_unificar_signo_conciliacion.sql` | Actualiza la vista de conciliación como físico menos teórico; ejecutar manualmente como FUEL_APP en FREEPDB1. |
 | `sql/actualizar_base.sql` | Entrada única para reemplazar datos en una base existente. |
 | `sql/reemplazar_datos.sql` | Limpieza controlada; forma parte de la entrada única. |
 | `sql/05_verificar_sistema.sql` | Comprobaciones del lote definitivo. |
