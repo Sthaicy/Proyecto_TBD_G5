@@ -10,6 +10,7 @@ const nombresCampos = {
   vehiculos: 'Vehículos', placas: 'Placas vinculadas', volumen: 'Volumen acumulado',
   titular_desde: 'Titular desde', titular_hasta: 'Titular hasta', inscripcion: 'Inscripción RUAT',
   usuario: 'Usuario', rol: 'Rol', objeto: 'Qué se modificó', operacion: 'Operación', registro: 'ID del registro',
+  resultado: 'Evento de acceso', direccion: 'Dirección IP',
   rol_actual: 'Rol actual', tabla_oracle: 'Tabla de Oracle',
   anterior: 'Valor anterior', nuevo: 'Valor nuevo', regla: 'Regla', tipo: 'Tipo',
   dias: 'Días transcurridos', nivel: 'Nivel', revisor: 'Analista', fecha_revision: 'Fecha de revisión',
@@ -40,17 +41,19 @@ const configAdmin = {
   propietarios: ['Propietarios', 'q', 'propietario documento telefono vehiculos volumen estado', 'Ej. María Pérez o 1234567'],
   reportes: ['Reportes', 'desde hasta combustible nivel estacion', 'dia cilindrada combustible unidad real vehiculos'],
   auditoria: ['Auditoría', 'q desde hasta usuario objeto operacion', 'fecha usuario rol_actual objeto operacion anterior nuevo', 'Ej. Usuarios, actualización o código de operación'],
+  accesos_web: ['Accesos web', 'desde hasta usuario resultado', 'fecha usuario resultado direccion', 'Usuario o dirección IP'],
   reglas: ['Reglas', 'q tipo combustible alcance estado vigencia fecha', 'id descripcion tipo combustible alcance umbral periodo vigente_desde vigente_hasta vigencia', 'Identificador, descripción o tipo de regla'],
   precios: ['Precios', 'q combustible tarifa vigencia fecha', 'id combustible tarifa precio_bs unidad vigente_desde vigente_hasta vigencia', 'Combustible o tarifa'],
 };
 const estadosAdmin = {};
 const intervaloCampos = new Set(['desde', 'hasta', 'fecha']);
-const camposInsignia = new Set(['estado', 'vigencia', 'despacho', 'nivel']);
+const camposInsignia = new Set(['estado', 'vigencia', 'despacho', 'nivel', 'resultado']);
 const estadosFiltro = {
   estaciones: ['ACTIVA', 'INACTIVA'],
   vehiculos: ['ACTIVO', 'INACTIVO', 'BLOQUEADO'],
   'consulta-vehiculo': ['ACTIVO', 'INACTIVO', 'BLOQUEADO'],
   reglas: ['ACTIVA', 'INACTIVA'],
+  accesos_web: ['LOGIN_SUCCESS', 'LOGIN_FAILURE', 'LOGOUT'],
 };
 const rotulosInforme = {
   cilindrada: 'Consumo diario por cilindrada',

@@ -9,7 +9,7 @@ const perfiles = {
   administrador: {
     nombre: 'Administrador',
     paneles: ['dashboard', 'cargas', 'inventario', 'estaciones', 'vehiculos', 'propietarios', 'alertas',
-      'reportes', 'auditoria', 'reglas', 'precios', 'directorio'],
+      'reportes', 'auditoria', 'accesos_web', 'reglas', 'precios', 'directorio'],
     resumen: 'Supervisa los abastecimientos y el seguimiento de alertas.',
   },
   operador: { nombre: 'Operador de estación', paneles: ['despacho', 'consulta-vehiculo', 'consulta-propietario', 'cargas'] },
@@ -20,7 +20,7 @@ const perfiles = {
   },
   supervisor: {
     nombre: 'Auditor / fiscalizador',
-    paneles: ['alertas', 'dashboard', 'cargas'],
+    paneles: ['alertas', 'dashboard', 'cargas', 'accesos_web'],
     resumen: 'Consulta los indicadores para priorizar la revisión de alertas.',
   },
 };
@@ -39,6 +39,7 @@ const etiquetas = {
   ACTIVA: 'Activa', INACTIVA: 'Inactiva', VIGENTE: 'Vigente', PROGRAMADA: 'Programada',
   VENCIDA: 'Vencida', BAJA: 'Baja', MEDIA: 'Media', ALTA: 'Alta', CRITICA: 'Crítica',
   SIN_TITULARIDAD_VIGENTE: 'Sin titularidad vigente',
+  LOGIN_SUCCESS: 'Inicio exitoso', LOGIN_FAILURE: 'Inicio fallido', LOGOUT: 'Cierre de sesión',
 };
 const tonos = {
   PENDIENTE: 'pending', POR_CONFIRMAR: 'pending', EN_REVISION: 'medium', MEDIO: 'medium', ALTO: 'high',
@@ -46,6 +47,7 @@ const tonos = {
   ACTIVO: 'active', INACTIVO: 'inactive', DESCARTADA: 'inactive',
   ACTIVA: 'active', INACTIVA: 'inactive', VIGENTE: 'active', PROGRAMADA: 'pending',
   VENCIDA: 'inactive', BAJA: 'active', MEDIA: 'medium', ALTA: 'high', CRITICA: 'high',
+  LOGIN_SUCCESS: 'confirmed', LOGIN_FAILURE: 'high', LOGOUT: 'neutral',
 };
 let usuarioActivo, panelActivo, alertaAbierta;
 let consultaCargas = { q: '', campo: 'todos', offset: 0 };

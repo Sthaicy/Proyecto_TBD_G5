@@ -119,7 +119,7 @@ def test_frontend_revalidates_html_and_updated_scripts(client):
     page = client.get('/')
     assert page.status_code == 200
     assert page.headers['Cache-Control'] == 'no-cache'
-    for asset in ('admin.js?v=6', 'operador.js?v=11', 'mapa.js?v=2', 'app.js?v=11'):
+    for asset in ('admin.js?v=7', 'operador.js?v=11', 'mapa.js?v=2', 'app.js?v=12'):
         assert f'src="{asset}"' in page.text
         script = client.get('/' + asset)
         assert script.status_code == 200
@@ -234,6 +234,32 @@ def test_audit_text_search_checks_recorded_values(client):
     assert 'INSTR(UPPER(anterior),UPPER(:q))' in rows.call_args.args[1]
     assert 'INSTR(UPPER(nuevo),UPPER(:q))' in rows.call_args.args[1]
     assert 'INSTR(UPPER(registro),UPPER(:q))' not in rows.call_args.args[1]
+
+
+def test_auditor_can_read_web_access_events_but_not_business_audit(client):
+    role('supervisor')
+    conn = Connection()
+    params = {
+        'desde': '2026-12-01T00:00:00',
+        'hasta': '2026-12-23T23:59:59',
+        'resultado': 'LOGIN_FAILURE',
+    }
+    with use_connection(conn), patch.object(main.db, 'rows', return_value=[]) as rows:
+        response = client.get('/api/admin/listados/accesos_web', params=params)
+        assert client.get('/api/admin/listados/auditoria').status_code == 403
+    assert response.status_code == 200
+    sql = rows.call_args.args[1]
+    assert 'FROM auth_access_log' in sql
+    assert 'UPPER(resultado)=:resultado' in sql
+    assert rows.call_args.kwargs['resultado'] == 'LOGIN_FAILURE'
+    assert rows.call_args.kwargs['desde'] == datetime(2026, 12, 1)
+
+
+def test_non_review_role_cannot_read_web_access_events(client):
+    role('operador')
+    with patch.object(main.db, 'connection') as connection:
+        assert client.get('/api/admin/listados/accesos_web').status_code == 403
+    connection.assert_not_called()
 
 
 def test_administrator_cannot_register_load(client):

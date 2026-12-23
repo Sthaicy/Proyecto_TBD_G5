@@ -70,6 +70,11 @@ MODULOS = {
         FROM auditoria a LEFT JOIN usuario_sistema u ON u.id_usuario=a.id_usuario
         LEFT JOIN rol r ON r.id_rol=u.id_rol
     """, 'fecha DESC,id DESC', 'id,usuario,rol_actual,objeto,tabla_oracle,operacion,codigo_operacion,anterior,nuevo', 'usuario,objeto,operacion'),
+    'accesos_web': ("""
+        SELECT id_evento id,event_at fecha,username usuario,event_type resultado,
+            remote_address direccion
+        FROM auth_access_log
+    """, 'fecha DESC,id DESC', 'usuario,direccion', 'usuario,resultado'),
     'reglas': (f"""
         SELECT r.id_regla id,r.descripcion,tr.codigo tipo,tr.categoria categoria_regla,
             tp.nombre periodo,tv.nombre alcance,r.valor_limite umbral,tr.unidad_valor unidad,
@@ -112,7 +117,8 @@ def filtros(params, columnas, campos):
                     raise HTTPException(422, 'Escribe un número entero válido.')
                 condiciones.append(f'{campo}=:{campo}')
                 valores[campo] = int(valor)
-            elif campo in {'estado', 'vigencia', 'nivel', 'operacion', 'objeto', 'departamento', 'municipio'}:
+            elif campo in {'estado', 'vigencia', 'nivel', 'operacion', 'objeto', 'resultado',
+                           'departamento', 'municipio'}:
                 condiciones.append(f'UPPER({campo})=:{campo}')
                 valores[campo] = valor.upper()
             else:
@@ -154,14 +160,18 @@ def router(user, allowed):
         return account
 
     @api.get('/listados/{modulo}')
-    def listados(modulo: Literal['estaciones', 'vehiculos', 'propietarios', 'auditoria',
+    def listados(modulo: Literal['estaciones', 'vehiculos', 'propietarios', 'auditoria', 'accesos_web',
                                 'reglas', 'precios'], request: Request,
                  offset: Annotated[int, Query(ge=0)] = 0,
                  desde: datetime | None = None, hasta: datetime | None = None,
-                 fecha: datetime | None = None, account=Depends(admin)):
+                 fecha: datetime | None = None, account=Depends(user)):
+        if modulo == 'accesos_web':
+            allowed(account, 'administrador', 'supervisor')
+        else:
+            allowed(account, 'administrador')
         sql, orden, columnas, campos = MODULOS[modulo]
         condiciones, valores = filtros(request.query_params, columnas, campos)
-        if modulo == 'auditoria':
+        if modulo in {'auditoria', 'accesos_web'}:
             rango, datos = fechas(desde, hasta)
             condiciones.extend(rango)
             valores.update(datos)
