@@ -80,6 +80,32 @@ def resumir_balances(tanques):
     return list(grupos.values())
 
 
+def consultar_indicadores(desde=None, hasta=None, estacion=None, combustible=None):
+    """Lectura consistente compartida por el endpoint y el exportador local."""
+    inicio, corte = periodo(desde, hasta)
+    params = dict(inicio=inicio, corte=corte, estacion=estacion, combustible=combustible)
+    with db.connection() as conn:
+        # Las cuatro consultas observan el mismo estado, aun con ventas concurrentes.
+        with conn.cursor() as cur:
+            cur.execute('SET TRANSACTION READ ONLY')
+        catalogos = dict(
+            estaciones=db.rows(conn, 'SELECT id_estacion id,nombre FROM estacion_servicio ORDER BY nombre'),
+            combustibles=db.rows(conn, 'SELECT id_combustible id,nombre FROM combustible ORDER BY nombre'))
+        if estacion and not any(x['id'] == estacion for x in catalogos['estaciones']):
+            raise HTTPException(404, 'Estación no encontrada.')
+        if combustible and not any(x['id'] == combustible for x in catalogos['combustibles']):
+            raise HTTPException(404, 'Combustible no encontrado.')
+        volumen = db.rows(conn, VOLUMEN, **params)
+        tanques = db.rows(conn, BALANCE, **params)
+        balances = resumir_balances(tanques)
+        actividad = db.rows(conn, ACTIVIDAD, **params)
+        conciliacion = db.rows(conn, CONCILIACION, **params)
+    for lectura in conciliacion:
+        lectura['diferencia'] = lectura['medicion'] - lectura['teorico_a_medicion']
+    return dict(inicio=inicio, corte=corte, catalogos=catalogos, volumen=volumen,
+                balances=balances, tanques=tanques, actividad=actividad, conciliacion=conciliacion)
+
+
 def router(user, allowed):
     api = APIRouter(prefix='/api/indicadores')
 
@@ -88,27 +114,6 @@ def router(user, allowed):
                    estacion: int | None = Query(None, gt=0), combustible: int | None = Query(None, gt=0),
                    account=Depends(user)):
         allowed(account, 'administrador', 'analista', 'supervisor')
-        inicio, corte = periodo(desde, hasta)
-        params = dict(inicio=inicio, corte=corte, estacion=estacion, combustible=combustible)
-        with db.connection() as conn:
-            # Las cuatro consultas observan el mismo estado, aun con ventas concurrentes.
-            with conn.cursor() as cur:
-                cur.execute('SET TRANSACTION READ ONLY')
-            catalogos = dict(
-                estaciones=db.rows(conn, 'SELECT id_estacion id,nombre FROM estacion_servicio ORDER BY nombre'),
-                combustibles=db.rows(conn, 'SELECT id_combustible id,nombre FROM combustible ORDER BY nombre'))
-            if estacion and not any(x['id'] == estacion for x in catalogos['estaciones']):
-                raise HTTPException(404, 'Estación no encontrada.')
-            if combustible and not any(x['id'] == combustible for x in catalogos['combustibles']):
-                raise HTTPException(404, 'Combustible no encontrado.')
-            volumen = db.rows(conn, VOLUMEN, **params)
-            tanques = db.rows(conn, BALANCE, **params)
-            balances = resumir_balances(tanques)
-            actividad = db.rows(conn, ACTIVIDAD, **params)
-            conciliacion = db.rows(conn, CONCILIACION, **params)
-        for lectura in conciliacion:
-            lectura['diferencia'] = lectura['medicion'] - lectura['teorico_a_medicion']
-        return dict(inicio=inicio, corte=corte, catalogos=catalogos, volumen=volumen,
-                    balances=balances, tanques=tanques, actividad=actividad, conciliacion=conciliacion)
+        return consultar_indicadores(desde, hasta, estacion, combustible)
 
     return api

@@ -47,3 +47,17 @@ separado. Las consultas se ejecutan en una transacción de solo lectura consiste
 El ranking de actividad muestra hasta 100 franjas; los totales de volumen y balance
 no se recortan a esas franjas. Los tres roles de consulta tienen acceso, no el operador.
 La instalación aditiva se ejecuta como FUEL_APP con `sql/actualizar_infraestructura.sql`.
+
+## Reproducción de resultados
+
+El endpoint delega en `consultar_indicadores` del mismo módulo de estaciones.
+`python -m web.backend.evidencias_estaciones` reutiliza esa función para exportar
+los resultados actuales y sus filtros a JSON privado, sin cambios SQL. La conexión
+es la de `web/.env`; ejecutar desde el equipo local con su túnel autorizado. Requiere
+las vistas y permisos ya instalados, no una nueva carga de datos. Ver los argumentos
+con `--help` y el ejemplo de ejecución en el README.
+
+Los controles de exportación comprueban la identidad aritmética del balance por
+tanque y señalan saldos fuera de capacidad. No certifican la coherencia del lote:
+esa validación necesita contrastar las operaciones y sus referencias. No se crean
+datos para hacer coincidir un indicador ni se corrigen registros durante la consulta.

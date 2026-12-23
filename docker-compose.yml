@@ -40,4 +40,5 @@ services:
 
 volumes:
   oracle-official-data:
-    name: fuel-oracle-oficial-data
+    name: ${ORACLE_DATA_VOLUME:-fuel-oracle-oficial-data}
+    external: ${ORACLE_DATA_EXTERNAL:-false}
