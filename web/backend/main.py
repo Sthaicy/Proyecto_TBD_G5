@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import auth_events, db
 from .admin import fechas, filtros, listar, router as admin_router
 from .dashboard_mapa import router as mapa_router
+from .indicadores_estaciones import router as indicadores_router
 from .filtros_ui import opciones_filtros
 from .diagnostics import describe_error
 from .operador import ALCANCE, PLACA, coincide, normalizar_placa, router as operador_router
@@ -178,6 +179,8 @@ def allowed(account, *roles):
 def health():
     with db.connection() as conn:
         db.rows(conn, 'SELECT 1 ok FROM dual')
+        db.rows(conn, 'SELECT id_transaccion FROM v_despacho_estacion WHERE 1=0')
+        db.rows(conn, 'SELECT id_tanque FROM v_movimiento_tanque WHERE 1=0')
     return {'oracle': 'disponible'}
 
 
@@ -760,6 +763,7 @@ def dashboard(account=Depends(user)):
 
 
 app.include_router(mapa_router(user, allowed))
+app.include_router(indicadores_router(user, allowed))
 app.include_router(admin_router(user, allowed))
 app.include_router(operador_router(user, allowed))
 app.mount('/', StaticFiles(directory=Path(__file__).resolve().parent.parent/'frontend', html=True), name='frontend')

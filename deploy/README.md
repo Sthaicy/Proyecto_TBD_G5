@@ -2,7 +2,8 @@
 
 La misma VM aloja Oracle, backend/frontend y Caddy (HTTPS). No requiere una VM
 adicional. Usa la base compartida existente: los cambios de la demo son reales.
-Para sustituir datos utiliza primero documentacion/flujo_alertas.md; estos pasos actualizan solo la web.
+Estos pasos actualizan la web y sus dependencias SQL sin reemplazar datos. El reemplazo mediante
+`sql/actualizar_base.sql` es una operación distinta que requiere respaldo previo.
 La aplicación local y sus túneles pueden seguir usándose como antes.
 
 ## 1. Preparar DNS y puertos en Azure
@@ -23,7 +24,7 @@ Comprueba que no haya otro servicio usando esos puertos antes de arrancar Caddy.
 Desde la raíz del repositorio EN TU COMPUTADORA:
 
 ```bash
-tar --exclude='.env' --exclude='__pycache__' --exclude='*.pyc' --exclude='.pytest_cache' -czf /tmp/tbd-web-azure.tar.gz web deploy compose.azure.yml .dockerignore
+tar --exclude='.env' --exclude='__pycache__' --exclude='*.pyc' --exclude='.pytest_cache' -czf /tmp/tbd-web-azure.tar.gz web sql scripts deploy compose.azure.yml .dockerignore
 scp -i ~/Descargas/key-tbd-g5.pem /tmp/tbd-web-azure.tar.gz sthaicy@IP_PUBLICA_AZURE:~/
 ```
 
@@ -41,6 +42,11 @@ sudo docker compose ps
 
 Espera a que Oracle esté healthy. El paquete presupone que docker-compose.yml y
 el .env administrativo ya existen en esa carpeta. No los sustituye.
+
+Antes de construir el backend, detener los clientes que escriben, crear un respaldo
+y abrir SQL*Plus con `sudo docker compose exec oracle sqlplus -L FUEL_APP@//localhost:1521/FREEPDB1`.
+Ejecutar `@/workspace/sql/actualizar_sistema.sql` y comprobar que termine sin errores.
+Conserva los datos y cuentas; actualiza la severidad de las alertas calculadas.
 
 ## 3. Variables privadas de la VM
 
@@ -90,13 +96,12 @@ que ya configuraste. El primer /api/me 401 antes del login es normal.
 - Abre desde un celular usando datos móviles para comprobar acceso externo.
 - Entra con analista, operador y administrador según las funciones a mostrar.
 - Registra una carga de prueba y comprueba persistencia al recargar.
-- Si probarás activar/desactivar cuentas, verifica que sql/08_seguimiento_alertas.sql
-  esté instalado antes de sql/02_logica_negocio.sql y que los procedimientos estén
-  VALID. Reactiva la cuenta al terminar.
-- Instala `sql/08_seguimiento_alertas.sql` antes de `sql/02_logica_negocio.sql`
-  y prueba las alertas calculadas con el
-  [flujo administrador → operador → auditor](../documentacion/flujo_alertas.md).
-  Alertas y dashboard consultan los cambios cada cinco segundos.
+- Para actualizar una base existente, instala `sql/actualizar_sistema.sql` como
+  FUEL_APP. Incluye seguimiento (08), motor (02), accesos, idempotencia,
+  indicadores y permisos. No ejecuta el reemplazo de datos.
+- Prueba activar/desactivar cuentas y reactiva la cuenta al terminar.
+- Prueba el flujo administrador → operador → auditor con una regla vigente.
+  Alertas consultan cada cinco segundos; dashboard, como máximo una vez por minuto.
 - Revisa CPU/RAM/espacio durante la prueba: docker stats --no-stream, free -h, df -h.
 - Ajusta el apagado automático para que no interrumpa la presentación.
 
@@ -117,3 +122,19 @@ sudo docker compose -f docker-compose.yml -f compose.azure.yml start backend pro
 Para apagar todo al terminar, detén después Oracle con docker compose stop oracle
 y detén/desasigna la VM desde Azure. No utilices down -v ni borres los volúmenes.
 Puedes retirar las reglas 80/443 si ya no necesitas acceso público.
+
+## Operación y evidencias
+
+Antes de publicar esta versión ejecutar `sql/actualizar_sistema.sql` como
+FUEL_APP: instala seguimiento, motor, accesos, idempotencia y vistas/permisos
+de indicadores sin reemplazar los datos.
+Los ejecutores administrativos están en `scripts/operacion_oracle.py`,
+`scripts/instalar_operacion.py` y `scripts/monitorear_infraestructura.py`;
+cada uno dispone de ayuda mediante `--help`.
+Comprobar `healthy` de backend antes del proxy; si se inicia con `--no-deps`, revisar
+explícitamente ambos estados. No declarar HTTPS disponible antes de la prueba externa.
+
+El ejecutor `sudo bash scripts/publicar_web.sh` reúne validación de configuración,
+construcción, espera del healthcheck del backend y comprobación HTTPS. Usarlo solo
+cuando DNS, NSG y la migración de indicadores estén listos. No inicia ni recrea Oracle.
+El healthcheck del backend comprueba acceso a las vistas nuevas, no solo al listener.

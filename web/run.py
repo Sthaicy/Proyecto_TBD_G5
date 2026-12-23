@@ -22,10 +22,15 @@ def main():
                 row = db.rows(conn, "SELECT SYS_CONTEXT('USERENV','SERVER_HOST') servidor, SYS_CONTEXT('USERENV','CON_NAME') pdb FROM dual")[0]
                 # Confirma acceso al esquema, no solo al listener.
                 db.rows(conn, 'SELECT id_usuario FROM usuario_sistema WHERE 1=0')
-                db.rows(conn, 'SELECT id_transaccion FROM transaccion WHERE 1=0')
-                db.rows(conn, 'SELECT id_alerta FROM alerta WHERE 1=0')
+                db.rows(conn, 'SELECT id_transaccion,idempotency_key,idempotency_fingerprint FROM transaccion WHERE 1=0')
+                db.rows(conn, 'SELECT id_alerta,id_usuario_responsable FROM alerta WHERE 1=0')
                 db.rows(conn, 'SELECT id_alerta FROM alerta_operacion WHERE 1=0')
+                db.rows(conn, 'SELECT id_transaccion FROM v_despacho_estacion WHERE 1=0')
+                db.rows(conn, 'SELECT id_tanque FROM v_movimiento_tanque WHERE 1=0')
                 db.rows(conn, 'SELECT id_evaluacion FROM evaluacion_regla WHERE 1=0')
+                for tabla in ('estacion_servicio', 'combustible', 'unidad_medida', 'tanque', 'medicion_tanque',
+                              'v_balance_tanque', 'v_conciliacion_tanque'):
+                    db.rows(conn, f'SELECT 1 FROM {tabla} WHERE 1=0')
                 motor = db.rows(conn, """SELECT status FROM all_objects
                     WHERE owner=:owner AND object_name='EVALUAR_ALERTAS_VENTA'
                     AND object_type='PROCEDURE'""", owner=os.getenv('DB_SCHEMA', 'FUEL_APP').upper())

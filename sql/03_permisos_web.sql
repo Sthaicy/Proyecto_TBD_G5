@@ -9,6 +9,8 @@ GRANT SELECT ON FUEL_APP.surtidor TO FUEL_WEB;
 GRANT SELECT ON FUEL_APP.estacion_servicio TO FUEL_WEB;
 GRANT SELECT ON FUEL_APP.combustible TO FUEL_WEB;
 GRANT SELECT ON FUEL_APP.unidad_medida TO FUEL_WEB;
+GRANT SELECT ON FUEL_APP.tanque TO FUEL_WEB;
+GRANT SELECT ON FUEL_APP.medicion_tanque TO FUEL_WEB;
 GRANT SELECT ON FUEL_APP.precio_combustible TO FUEL_WEB;
 GRANT SELECT ON FUEL_APP.tipo_tarifa TO FUEL_WEB;
 GRANT SELECT ON FUEL_APP.regla TO FUEL_WEB;
@@ -55,4 +57,12 @@ GRANT EXECUTE ON FUEL_APP.cambiar_estado_usuario_web TO FUEL_WEB;
 GRANT EXECUTE ON FUEL_APP.bloquear_stock_surtidor TO FUEL_WEB;
 GRANT SELECT ON FUEL_APP.alerta_operacion TO FUEL_WEB;
 GRANT SELECT ON FUEL_APP.evaluacion_regla TO FUEL_WEB;
+-- La instalacion inicial puede preceder a la migracion de indicadores.
+BEGIN
+ FOR v IN (SELECT view_name FROM all_views WHERE owner='FUEL_APP' AND view_name IN
+   ('V_DESPACHO_ESTACION','V_MOVIMIENTO_TANQUE','V_BALANCE_TANQUE','V_CONCILIACION_TANQUE')) LOOP
+  EXECUTE IMMEDIATE 'GRANT SELECT ON FUEL_APP.'||v.view_name||' TO FUEL_WEB';
+ END LOOP;
+END;
+/
 PROMPT Permisos de FUEL_WEB actualizados.

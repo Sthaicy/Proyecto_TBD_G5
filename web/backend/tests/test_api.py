@@ -185,12 +185,14 @@ def test_frontend_revalidates_html_and_updated_scripts(client):
     page = client.get('/')
     assert page.status_code == 200
     assert page.headers['Cache-Control'] == 'no-cache'
-    for asset in ('admin.js?v=8', 'operador.js?v=11', 'mapa.js?v=2', 'app.js?v=12'):
+    for asset in ('admin.js?v=8', 'operador.js?v=11', 'mapa.js?v=2',
+                  'indicadores-estaciones.js?v=1', 'app.js?v=12'):
         assert f'src="{asset}"' in page.text
         script = client.get('/' + asset)
         assert script.status_code == 200
         assert script.headers['Cache-Control'] == 'no-cache'
     assert 'X-Content-Type-Options' in page.headers
+    assert page.text.index('src="indicadores-estaciones.js?v=1"') < page.text.index('src="app.js?v=12"')
 
 
 @pytest.mark.parametrize('name', ['operador', 'supervisor', 'analista'])

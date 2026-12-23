@@ -188,6 +188,7 @@ function cerrarDetalle() {
 
 function cerrarVista() {
   territorio.limpiar();
+  indicadoresEstaciones.limpiar();
   usuarioActivo = null;
   panelActivo = null;
   limpiarDespacho();
@@ -343,7 +344,7 @@ async function mostrarDetalle(alerta) {
 
 async function cargarDashboard() {
   proximoDashboard = Date.now() + intervaloDashboardMs;
-  await Promise.all([cargarHistorico(), territorio.cargar()]);
+  await Promise.all([cargarHistorico(), territorio.cargar(), indicadoresEstaciones.cargar()]);
 }
 
 async function cargarHistorico() {
@@ -437,6 +438,7 @@ async function iniciar() {
   const perfil = perfiles[cuenta.rol];
   usuarioActivo = cuenta;
   territorio.limpiar();
+  indicadoresEstaciones.limpiar();
   consultaCargas = { q: '', campo: 'todos', offset: 0 };
   offsetDirectorio = 0;
   consultaAlertas = {};

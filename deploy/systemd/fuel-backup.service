@@ -1,0 +1,12 @@
+[Unit]
+Description=Respaldo frío Oracle y copia externa
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/fuel-operacion
+ExecStart=/usr/bin/python3 "/opt/fuel-operacion/operacion_oracle.py" backup-programado --config /etc/fuel-operacion.json
+UMask=0077
+TimeoutStartSec=2h

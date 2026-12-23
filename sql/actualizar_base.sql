@@ -1,4 +1,4 @@
--- REEMPLAZO DE DATOS: preparar respaldo y detener la web primero. Ver documentacion/flujo_alertas.md.
+-- REEMPLAZO DE DATOS: preparar respaldo y detener la web primero.
 -- Ejecutar como FUEL_APP; FUEL_WEB ya debe existir. No crea otra base ni cambia contrasenas.
 SET ECHO OFF
 SET DEFINE OFF
@@ -8,6 +8,7 @@ WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 @@02_logica_negocio.sql
 @@06_registro_accesos.sql
 @@07_idempotencia_ventas.sql
+@@06_indicadores_estaciones.sql
 @@03_permisos_web.sql
 @@reemplazar_datos.sql
 @/workspace/Datos_Oficiales/cargar_todo.sql

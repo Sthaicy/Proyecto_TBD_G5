@@ -34,3 +34,30 @@ El volumen suma los tramos de `detalle_transaccion` únicamente para transaccion
 El backend autoriza la consulta nacional para administración, análisis y fiscalización. El rol Oracle AUDITOR usa el perfil interno `supervisor`. La cuenta analítica recibe agregados y el operador obtiene HTTP 403 en las rutas del dashboard. Las operaciones recientes se limitan a las últimas 30 del período para administración y fiscalización.
 
 Leaflet se sirve desde `web/frontend/leaflet`. El fondo cartográfico se descarga de OpenStreetMap. Si el fondo falla, los marcadores y el selector siguen disponibles. Los errores de Oracle se muestran junto a la consulta afectada.
+
+## Indicadores de operación e inventario
+
+El bloque «Operación e inventario de estaciones» usa `/api/indicadores/estaciones`,
+con `desde`, `hasta`, `estacion` y `combustible`, independientemente de los filtros
+del mapa. Admite hasta 366 días. Presenta los tres indicadores de Sthaicy y los
+detalles de tanques y conciliación. Requiere `sql/actualizar_infraestructura.sql`.
+La conciliación expresa físico menos teórico a la fecha de la lectura. La apertura
+incluye movimientos anteriores, y el stock de tanques creados en el período aparece
+separado. Las consultas se ejecutan en una transacción de solo lectura consistente.
+El ranking de actividad muestra hasta 100 franjas; los totales de volumen y balance
+no se recortan a esas franjas. Los tres roles de consulta tienen acceso, no el operador.
+La instalación aditiva se ejecuta como FUEL_APP con `sql/actualizar_infraestructura.sql`.
+
+## Reproducción de resultados
+
+El endpoint delega en `consultar_indicadores` del mismo módulo de estaciones.
+`python -m web.backend.evidencias_estaciones` reutiliza esa función para exportar
+los resultados actuales y sus filtros a JSON privado, sin cambios SQL. La conexión
+es la de `web/.env`; ejecutar desde el equipo local con su túnel autorizado. Requiere
+las vistas y permisos ya instalados, no una nueva carga de datos. Ver los argumentos
+con `--help` y el ejemplo de ejecución en el README.
+
+Los controles de exportación comprueban la identidad aritmética del balance por
+tanque y señalan saldos fuera de capacidad. No certifican la coherencia del lote:
+esa validación necesita contrastar las operaciones y sus referencias. No se crean
+datos para hacer coincidir un indicador ni se corrigen registros durante la consulta.

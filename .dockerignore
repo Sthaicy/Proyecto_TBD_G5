@@ -8,3 +8,6 @@ oradata
 *.key
 __pycache__
 .venv
+
+evidencias
+tests

@@ -27,3 +27,6 @@ __pycache__/
 *.pem
 *.key
 .pytest_cache/
+
+# Evidencias operativas locales (publicar solo muestras revisadas)
+evidencias/

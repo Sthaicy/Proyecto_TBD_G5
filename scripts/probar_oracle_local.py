@@ -61,7 +61,7 @@ SET ECHO OFF
                 source+=f"INSERT INTO rol(nombre) VALUES('{role}');\nINSERT INTO persona(ci,nombres,apellidos) VALUES('QA-{username}','Prueba','Carga');\nINSERT INTO usuario_sistema(id_persona,id_rol,username,password_hash,estado,fecha_creacion) VALUES((SELECT id_persona FROM persona WHERE ci='QA-{username}'),(SELECT id_rol FROM rol WHERE nombre='{role}'),'{username}','{encoded}','ACTIVO',CURRENT_DATE);\n"
             source+=f'COMMIT;\n@{remote}/sql/actualizar_base.sql\n'
         else:
-            source+=f'@{remote}/fixtures/base_motor.sql\n@{remote}/sql/02_logica_negocio.sql\n@{remote}/sql/03_permisos_web.sql\n@{remote}/fixtures/demo_motor.sql\n'
+            source+=f'@{remote}/fixtures/base_motor.sql\n@{remote}/sql/actualizar_sistema.sql\n@{remote}/fixtures/demo_motor.sql\n'
         source+='EXIT SUCCESS\n'
         print('Preparando Oracle temporal. El historial completo puede tardar varios minutos.',flush=True)
         result=docker_sql(source)

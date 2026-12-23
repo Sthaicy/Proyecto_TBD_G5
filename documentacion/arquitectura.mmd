@@ -1,0 +1,22 @@
+flowchart LR
+    subgraph PC[Equipo local de desarrollo]
+        Navegador[Navegador localhost:8000] --> Backend[FastAPI y frontend local]
+        Backend --> Tunel[SSH local 127.0.0.1:1523]
+        Copias[Respaldos externos en computadora]
+    end
+    subgraph Azure[VM Debian 12 en Azure]
+        SSH[SSH autorizado puerto 22] --> Listener[Listener local 127.0.0.1:1522]
+        subgraph Docker[Docker Compose]
+            Listener --> Oracle[Oracle FREEPDB1 puerto 1521]
+            Oracle --> Volumen[Volumen persistente fuel-oracle-recuperado-20261210]
+            Scripts[sql y Datos_Oficiales montados en solo lectura] -. ejecución explícita .-> Oracle
+        end
+        Monitor[fuel-monitor.service: Linux y Docker]
+        Backup[fuel-backup.timer y fuel-backup.service]
+        Backup --> Local[Copias físicas locales verificadas]
+        Local --> Reverso[Túnel SSH inverso 127.0.0.1:2222]
+    end
+    Tunel --> SSH
+    Reverso --> Copias
+    Oracle -. propietario .-> Owner[FUEL_APP]
+    Backend -. cuenta técnica .-> Runtime[FUEL_WEB]
