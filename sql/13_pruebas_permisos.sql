@@ -8,6 +8,9 @@ WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 PROMPT Prueba permitida: lectura de transaccion
 SELECT 1 FROM FUEL_APP.transaccion WHERE 1 = 0;
 PROMPT OK - SELECT permitido
+PROMPT Prueba permitida: lectura de auth_access_log, cero filas
+SELECT 1 FROM FUEL_APP.auth_access_log WHERE 1 = 0;
+PROMPT OK - SELECT de auth_access_log permitido
 PROMPT Prueba permitida: INSERT autorizado, cero filas
 INSERT INTO FUEL_APP.auth_access_log (event_type, event_at)
 SELECT 'LOGIN_FAILURE', SYSTIMESTAMP FROM dual WHERE 1 = 0;

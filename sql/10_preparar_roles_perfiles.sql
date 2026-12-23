@@ -1,5 +1,6 @@
 -- Ejecutar una vez como SYSDBA, despues de revisar 09_auditar_permisos.sql.
 -- FUEL_APP permanece como propietario/despliegue; FUEL_WEB es la cuenta runtime.
+-- FUEL_WEB_READ_R se asigna aqui; su SELECT sobre AUTH_ACCESS_LOG esta en 11.
 -- Este script no crea cuentas ni cambia contrasenas.
 -- Requiere ambas cuentas OPEN; no desbloquea ni reactiva cuentas.
 SET ECHO OFF
@@ -58,6 +59,7 @@ CREATE ROLE FUEL_WEB_EXEC_R;
 GRANT FUEL_WEB_READ_R TO FUEL_WEB;
 GRANT FUEL_WEB_WRITE_R TO FUEL_WEB;
 GRANT FUEL_WEB_EXEC_R TO FUEL_WEB;
+PROMPT FUEL_WEB_READ_R asignado; su SELECT sobre AUTH_ACCESS_LOG se concede en 11.
 
 ALTER USER FUEL_APP PROFILE FUEL_APP_OWNER_PROFILE;
 ALTER USER FUEL_WEB PROFILE FUEL_WEB_RUNTIME_PROFILE;

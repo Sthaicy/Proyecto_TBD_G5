@@ -38,6 +38,14 @@ WHERE owner = 'FUEL_APP'
        ))
 ORDER BY grantee, table_name, privilege;
 
+PROMPT Permisos de auth_access_log para FUEL_WEB y sus roles tecnicos
+SELECT grantee, grantor, owner, table_name, privilege, grantable
+FROM dba_tab_privs
+WHERE owner = 'FUEL_APP'
+  AND table_name = 'AUTH_ACCESS_LOG'
+  AND grantee IN ('FUEL_WEB', 'FUEL_WEB_READ_R', 'FUEL_WEB_WRITE_R')
+ORDER BY grantee, privilege;
+
 PROMPT Parametros de los perfiles asignados actualmente
 SELECT p.profile, p.resource_name, p.limit
 FROM dba_profiles p

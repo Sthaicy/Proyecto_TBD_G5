@@ -4,6 +4,7 @@ Nunca ejecutar contra el esquema del proyecto compartido.
 """
 import json
 import os
+import uuid
 from pathlib import Path
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -58,6 +59,42 @@ def scalar(conn, sql, **params):
         return cur.fetchone()[0]
 
 
+def crear_surtidor_prueba(conn, stock):
+    base = scalar(conn, """SELECT s.id_surtidor FROM surtidor s
+        JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
+        WHERE e.codigo_anh='DEMO-MOTOR-01'""")
+    with conn.cursor() as cur:
+        cur.execute('SELECT id_estacion,id_combustible FROM surtidor WHERE id_surtidor=:id', id=base)
+        estacion, combustible = cur.fetchone()
+        sufijo = uuid.uuid4().hex[:12]
+        tanque = cur.var(oracledb.NUMBER)
+        surtidor = cur.var(oracledb.NUMBER)
+        cur.execute('''INSERT INTO tanque(id_estacion,id_combustible,codigo,capacidad,stock_inicial,fecha_inicio)
+            VALUES(:estacion,:combustible,:codigo,1000,:stock,LOCALTIMESTAMP)
+            RETURNING id_tanque INTO :id''',
+            estacion=estacion, combustible=combustible, codigo=f'QA-MT-{sufijo}',
+            stock=stock, id=tanque)
+        cur.execute('''INSERT INTO surtidor(id_tanque,id_estacion,id_combustible,codigo,estado)
+            VALUES(:tanque,:estacion,:combustible,:codigo,'ACTIVO')
+            RETURNING id_surtidor INTO :id''',
+            tanque=tanque.getvalue()[0], estacion=estacion, combustible=combustible,
+            codigo=f'QA-MP-{sufijo}', id=surtidor)
+    conn.commit()
+    return int(surtidor.getvalue()[0])
+
+
+def clave_idempotencia(prefijo):
+    return f'{prefijo:08x}{uuid.uuid4().hex[8:]}'
+
+
+def vender(client, vehiculo, surtidor, cantidad, clave):
+    data = {'vehiculo': vehiculo, 'surtidor': surtidor, 'cantidad': str(cantidad)}
+    quote = client.post('/api/cargas/cotizacion', headers=HEADERS, json=data)
+    assert quote.status_code == 200, quote.text
+    return client.post('/api/cargas', headers=HEADERS,
+        json={**data, 'cotizacion': quote.json()['cotizacion'], 'idempotency_key': clave})
+
+
 def test_flujo_administrador_tres_estaciones_y_auditor(oracle):
     conn=oracle['conn']; admin=login('admin.motor')
     tipo=scalar(conn,"SELECT id_tipo_regla FROM tipo_regla WHERE codigo='LIMITE_VOLUMEN'")
@@ -102,11 +139,116 @@ def test_flujo_administrador_tres_estaciones_y_auditor(oracle):
     history=auditor.get(f"/api/alertas/{alert['id']}/historial").json()
     assert history[0]['actor']=='operador.motor.03'
     assert history[-1]['estado']=='EN_REVISION'
+    assert history[-1]['actor']=='auditor.motor'
+    assert history[-1]['nota']=='Se verifican las tres estaciones.'
+    assert scalar(conn,'SELECT estado FROM alerta WHERE id_alerta=:id',id=alert['id'])=='EN_REVISION'
+    assert scalar(conn,'SELECT observacion_revision FROM alerta WHERE id_alerta=:id',id=alert['id'])=='Se verifican las tres estaciones.'
     assert login('operador.motor.01').get('/api/alertas').status_code==403
     oracle['txs']=txs;oracle['veh']=veh;oracle['periodo']=periodo;oracle['categoria']=categoria
     oracle['alert']=alert['id']
     oracle['rule_body']=body
     oracle['rule']=scalar(conn,'SELECT id_regla FROM alerta WHERE id_alerta=:id',id=alert['id'])
+
+
+def test_datos_insuficientes_quedan_registrados(oracle):
+    conn=oracle['conn']; tx=oracle['txs'][0]
+    with conn.cursor() as cur:
+        regla=cur.var(oracledb.NUMBER)
+        count=cur.var(oracledb.NUMBER)
+        cur.execute('''INSERT INTO regla(id_tipo_regla,id_tipo_periodo,id_tipo_vehiculo,valor_limite,
+            tipo_limite,accion,vigente_desde,estado)
+            VALUES((SELECT id_tipo_regla FROM tipo_regla WHERE codigo='CONCENTRACION_PROPIETARIO'),
+            :periodo,:categoria,1000,'INDIVIDUAL','GENERAR_ALERTA',CURRENT_DATE-1,'ACTIVA')
+            RETURNING id_regla INTO :id''',
+            periodo=oracle['periodo'],categoria=oracle['categoria'],id=regla)
+        rid=regla.getvalue()[0]
+        cur.callproc('evaluar_alertas_venta',[tx,count])
+        reason=scalar(conn,'SELECT motivo FROM evaluacion_regla WHERE id_regla=:id AND id_transaccion=:tx',
+                      id=rid,tx=tx)
+        assert 'al menos dos vehículos' in reason
+        assert scalar(conn,'SELECT COUNT(*) FROM alerta WHERE id_regla=:id AND id_transaccion=:tx',
+                      id=rid,tx=tx)==0
+    conn.commit()
+    results=login('admin.motor').get('/api/alertas/no-evaluables')
+    assert results.status_code==200,results.text
+    row=next(item for item in results.json() if item['tipo']=='CONCENTRACION_PROPIETARIO'
+             and item['operacion']==tx)
+    assert 'al menos dos vehículos' in row['motivo']
+
+
+def test_responsable_alerta_requiere_cuenta_operativa(oracle):
+    conn=oracle['conn']; alert=oracle['alert']; admin=login('admin.motor')
+    auditor=scalar(conn,"SELECT id_usuario FROM usuario_sistema WHERE username='auditor.motor'")
+    operador=scalar(conn,"SELECT id_usuario FROM usuario_sistema WHERE username='operador.motor.01'")
+    response=admin.put(f'/api/alertas/{alert}/responsable',headers=HEADERS,json={'id_usuario':auditor})
+    assert response.status_code==200,response.text
+    assert response.json()['username']=='auditor.motor'
+    assert scalar(conn,'SELECT id_usuario_responsable FROM alerta WHERE id_alerta=:id',id=alert)==auditor
+    assert scalar(conn,'''SELECT COUNT(*) FROM auditoria WHERE tabla='ALERTA' AND operacion='UPDATE'
+        AND id_registro=:id AND valor_nuevo=:nuevo''',
+        id=str(alert),nuevo=f'id_usuario={auditor}')==1
+    listed=admin.get('/api/alertas',headers=HEADERS)
+    assert listed.status_code==200,listed.text
+    row=next(item for item in listed.json() if item['id']==alert)
+    assert row['responsable']=='auditor.motor'
+    rejected=admin.put(f'/api/alertas/{alert}/responsable',headers=HEADERS,json={'id_usuario':operador})
+    assert rejected.status_code==422,rejected.text
+    assert scalar(conn,'SELECT id_usuario_responsable FROM alerta WHERE id_alerta=:id',id=alert)==auditor
+
+
+def test_reintento_de_venta_no_duplica_y_rechaza_cambio_de_payload(oracle):
+    conn=oracle['conn']
+    client=login('operador.motor.01')
+    vehiculo=scalar(conn,"SELECT id_vehiculo FROM vehiculo WHERE placa='DEMO-M01'")
+    surtidor=scalar(conn,"""SELECT s.id_surtidor FROM surtidor s
+        JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
+        WHERE e.codigo_anh='DEMO-MOTOR-01'""")
+    key=clave_idempotencia(0xA1100001)
+    first=vender(client,vehiculo,surtidor,10,key)
+    assert first.status_code==201,first.text
+    retry=vender(client,vehiculo,surtidor,10,key)
+    assert retry.status_code==201,retry.text
+    assert retry.json()['id']==first.json()['id']
+    changed=vender(client,vehiculo,surtidor,11,key)
+    assert changed.status_code==409,changed.text
+    tx=first.json()['id']
+    assert scalar(conn,'SELECT COUNT(*) FROM transaccion WHERE idempotency_key=:key',key=key)==1
+    assert scalar(conn,'SELECT COUNT(*) FROM carga_vehicular WHERE id_transaccion=:id',id=tx)==1
+    assert scalar(conn,'SELECT COUNT(*) FROM detalle_transaccion WHERE id_transaccion=:id',id=tx)>0
+
+
+def test_falta_de_stock_no_registra_venta(oracle):
+    conn=oracle['conn']
+    client=login('operador.motor.01')
+    vehiculo=scalar(conn,"SELECT id_vehiculo FROM vehiculo WHERE placa='DEMO-M01'")
+    surtidor=crear_surtidor_prueba(conn,5)
+    key=clave_idempotencia(0xA1100002)
+    response=vender(client,vehiculo,surtidor,6,key)
+    assert response.status_code==409,response.text
+    assert 'Stock insuficiente' in response.text
+    assert scalar(conn,'SELECT COUNT(*) FROM transaccion WHERE idempotency_key=:key',key=key)==0
+
+
+def test_ventas_concurrentes_respetan_stock_compartido(oracle):
+    from concurrent.futures import ThreadPoolExecutor
+
+    conn=oracle['conn']
+    surtidor=crear_surtidor_prueba(conn,15)
+    vehiculos=[
+        scalar(conn,"SELECT id_vehiculo FROM vehiculo WHERE placa='DEMO-M01'"),
+        scalar(conn,"SELECT id_vehiculo FROM vehiculo WHERE placa='DEMO-M02'"),
+    ]
+    clients=[login('operador.motor.01'),login('operador.motor.01')]
+    keys=[clave_idempotencia(0xA1100003),clave_idempotencia(0xA1100004)]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses=list(pool.map(
+            lambda args: vender(args[0],args[1],surtidor,10,args[2]),
+            zip(clients,vehiculos,keys)))
+    assert sorted(response.status_code for response in responses)==[201,409]
+    assert sum(scalar(conn,'SELECT COUNT(*) FROM transaccion WHERE idempotency_key=:key',key=key)
+               for key in keys)==1
+    assert scalar(conn,'''SELECT saldo_teorico FROM v_balance_tanque
+        WHERE id_tanque=(SELECT id_tanque FROM surtidor WHERE id_surtidor=:id)''',id=surtidor)==5
 
 
 def test_calculos_sql_y_vigencias(oracle):
