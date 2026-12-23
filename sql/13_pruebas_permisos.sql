@@ -26,7 +26,7 @@ BEGIN
   RAISE_APPLICATION_ERROR(-20991, 'FALLO: DELETE fue permitido');
 EXCEPTION
   WHEN OTHERS THEN
-    IF SQLCODE = -1031 THEN
+    IF SQLCODE IN (-1031, -41900) THEN
       DBMS_OUTPUT.PUT_LINE('OK: DELETE rechazado por falta de privilegio');
     ELSE
       RAISE;

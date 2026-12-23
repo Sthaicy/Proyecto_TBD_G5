@@ -1,5 +1,6 @@
 -- PENDIENTE: ejecutar como SYSDBA despues de desplegar las politicas.
 -- Falla si las cuentas de aplicacion pueden administrar auditoria o son DBA.
+-- Las consultas DBA_* son permitidas para SYSDBA; ORA-41900 en ellas debe fallar la prueba.
 SET SERVEROUTPUT ON
 WHENEVER OSERROR EXIT FAILURE ROLLBACK
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK

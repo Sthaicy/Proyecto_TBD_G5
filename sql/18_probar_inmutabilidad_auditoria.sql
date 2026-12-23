@@ -11,7 +11,7 @@ DECLARE
     RAISE_APPLICATION_ERROR(-20976, 'FALLO: se permitio ' || descripcion);
   EXCEPTION
     WHEN OTHERS THEN
-      IF SQLCODE IN (-1031, -942, -1732) THEN
+      IF SQLCODE IN (-1031, -942, -1732, -41900) THEN
         DBMS_OUTPUT.PUT_LINE('OK: ' || descripcion || ' rechazado');
       ELSE
         RAISE;
