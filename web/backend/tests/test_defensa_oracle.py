@@ -63,14 +63,14 @@ def test_todos_los_escenarios_conservan_cuentas_y_generan_alertas(oracle):
         respuesta = admin.post('/api/admin/reglas', headers=HEADERS, json=dict(
             tipo=scalar(conn, 'SELECT id_tipo_regla FROM tipo_regla WHERE codigo=:c', c=codigo),
             categoria=scalar(conn, 'SELECT id_tipo_vehiculo FROM tipo_vehiculo WHERE nombre=:c', c='DEF_'+categoria),
-            combustible=combustible, periodo=None if codigo in ('CAPACIDAD_TANQUE','MAX_VEHICULOS') else periodo,
+            combustible=combustible, periodo=None if codigo in ('CAPACIDAD_TANQUE','MAX_VEHICULOS') else scalar(conn,"SELECT id_tipo_periodo FROM tipo_periodo WHERE nombre='DEFENSA_SEMANAL'") if codigo=='CUPO_SUBVENCIONADO' else periodo,
             umbral=umbral, tipo_limite='INDIVIDUAL', estado='ACTIVA',
             accion='COBRAR_EXCEDENTE' if codigo=='CUPO_SUBVENCIONADO' else 'GENERAR_ALERTA',
             desde=(datetime.now(ZoneInfo('America/La_Paz')).replace(tzinfo=None)-timedelta(minutes=5)).isoformat()))
         assert respuesta.status_code == 201, respuesta.text
     def venta(placa, cantidad):
         data = dict(vehiculo=scalar(conn, 'SELECT id_vehiculo FROM vehiculo WHERE placa=:p', p=placa),
-                    surtidor=pump, cantidad=str(cantidad))
+                    surtidor=pump, cobro_confirmado=True, huella_confirmada=placa.startswith('DEFCUP'), cantidad=str(cantidad))
         quote = operador.post('/api/cargas/cotizacion', headers=HEADERS, json=data)
         assert quote.status_code == 200, quote.text
         r = operador.post('/api/cargas', headers=HEADERS,

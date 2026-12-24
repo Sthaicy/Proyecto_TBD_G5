@@ -1,6 +1,6 @@
 -- Oracle SQL*Plus. Usar en una sesion dedicada de pruebas.
--- Nombres y referencias de direccion: directorio publico de la ANH.
--- Codigos, estado e infraestructura: simulados.
+-- Distribucion sintetica: 7 Cochabamba, 7 Santa Cruz y 6 La Paz.
+-- Nombres, puntos e infraestructura de laboratorio; no estaciones reales verificadas.
 SET DEFINE OFF
 SET SERVEROUTPUT ON
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK
@@ -48,28 +48,6 @@ BEGIN
     );
   END IF;
 
-  MERGE INTO departamento d
-  USING (SELECT 'Cochabamba' nombre FROM dual) x
-  ON (d.nombre = x.nombre)
-  WHEN NOT MATCHED THEN INSERT (nombre) VALUES (x.nombre);
-
-  SELECT id_departamento INTO v_depto
-  FROM departamento WHERE nombre = 'Cochabamba';
-
-  -- Coordenadas aproximadas de referencia municipal, no de estaciones.
-  MERGE INTO municipio m
-  USING (
-    SELECT 'Cochabamba' nombre, -17.3895 lat, -66.1568 lon FROM dual UNION ALL
-    SELECT 'Quillacollo', -17.3923, -66.2784 FROM dual UNION ALL
-    SELECT 'Sacaba',      -17.4042, -66.0400 FROM dual UNION ALL
-    SELECT 'Colcapirhua', -17.3915, -66.2400 FROM dual UNION ALL
-    SELECT 'Punata',      -17.5420, -65.8350 FROM dual
-  ) x
-  ON (m.id_departamento = v_depto AND m.nombre = x.nombre)
-  WHEN NOT MATCHED THEN
-    INSERT (id_departamento, nombre, latitud, longitud, zona)
-    VALUES (v_depto, x.nombre, x.lat, x.lon, 'URBANA');
-
   SELECT MIN(id_unidad), COUNT(*) INTO v_unidad, v_total
   FROM unidad_medida WHERE simbolo = 'L';
 
@@ -85,58 +63,44 @@ BEGIN
   v_diesel := asegurar_combustible('DIESEL');
 
   FOR r IN (
-    SELECT 1 n, 'Cochabamba' localidad, 'Los Alamos' nombre,
-           'Av. Blanco Galindo, km 3.5, Hipodromo' direccion FROM dual UNION ALL
-    SELECT 2, 'Cochabamba', 'Dorbigni',
-           'Av. Dorbigni 1201, Villa Galindo' FROM dual UNION ALL
-    SELECT 3, 'Cochabamba', 'Circuito Bolivia S.A.',
-           'Av. 6 de Agosto, Cerro Verde' FROM dual UNION ALL
-    SELECT 4, 'Cochabamba', 'Cochabamba S.R.L.',
-           'Av. Melchor Perez de Olguin, zona Chimba' FROM dual UNION ALL
-    SELECT 5, 'Cochabamba', 'Cochabamba S.R.L. Sucursal I',
-           'Av. Beijing, Sarcobamba' FROM dual UNION ALL
-    SELECT 6, 'Cochabamba', 'Panamericana Sucursal Cochabamba',
-           'Av. Tadeo Haenke esq. Ismael Cespedes' FROM dual UNION ALL
-    SELECT 7, 'Cochabamba', 'Refineria',
-           'Av. Siglo XX 500, Valle Hermoso' FROM dual UNION ALL
-    SELECT 8, 'Cochabamba', 'Rioja',
-           'Av. Petrolera, km 4.5, Valle Hermoso' FROM dual UNION ALL
-    SELECT 9, 'Cochabamba', 'Santa Monica S.R.L.',
-           'Av. Melchor Perez de Olguin 2279 esq. Wiracocha' FROM dual UNION ALL
-    SELECT 10, 'Cochabamba', 'Ticti S.R.L.',
-           'Av. Petrolera, km 2, zona Ticti' FROM dual UNION ALL
-    SELECT 11, 'Quillacollo', 'Max Mamangueno',
-           'Av. Reducto, Cuatro Esquinas' FROM dual UNION ALL
-    SELECT 12, 'Quillacollo', 'Iquircollo S.R.L.',
-           'Av. Blanco Galindo, km 11.5, Iquircollo' FROM dual UNION ALL
-    SELECT 13, 'Quillacollo', 'Iquircollo S.R.L. Sucursal',
-           'Av. Santa Cruz, zona Tacata' FROM dual UNION ALL
-    SELECT 14, 'Quillacollo', '20 de Diciembre',
-           'Calle 20 de Diciembre, Iquircollo' FROM dual UNION ALL
-    SELECT 15, 'Sacaba', 'Chimboco',
-           'Carretera Cochabamba - Santa Cruz, km 14.5' FROM dual UNION ALL
-    SELECT 16, 'Sacaba', 'City Truck FH S.R.L.',
-           'Av. Villazon, km 10.5' FROM dual UNION ALL
-    SELECT 17, 'Sacaba', 'Trans Sacaba S.A. II',
-           'Carretera nueva a Santa Cruz, km 18.5' FROM dual UNION ALL
-    SELECT 18, 'Colcapirhua', 'Monterrey S.R.L.',
-           'Av. Blanco Galindo, km 7' FROM dual UNION ALL
-    SELECT 19, 'Colcapirhua', 'Urkupina',
-           'Av. Blanco Galindo, km 6.5' FROM dual UNION ALL
-    SELECT 20, 'Punata', 'EQGAS S.R.L.',
-           'Calle Tte. Lucio Canedo, Punata' FROM dual
+    SELECT 1 n, 'Cochabamba' depto, 'Cercado Centro' localidad, -17.3895 lat, -66.1568 lon FROM dual UNION ALL
+    SELECT 2, 'Cochabamba', 'Cercado Norte', -17.365, -66.16 FROM dual UNION ALL
+    SELECT 3, 'Cochabamba', 'Quillacollo', -17.392, -66.278 FROM dual UNION ALL
+    SELECT 4, 'Cochabamba', 'Sacaba', -17.404, -66.04 FROM dual UNION ALL
+    SELECT 5, 'Cochabamba', 'Colcapirhua', -17.391, -66.24 FROM dual UNION ALL
+    SELECT 6, 'Cochabamba', 'Punata', -17.542, -65.835 FROM dual UNION ALL
+    SELECT 7, 'Cochabamba', 'Cliza', -17.59, -65.93 FROM dual UNION ALL
+    SELECT 8, 'Santa Cruz', 'Centro', -17.783, -63.182 FROM dual UNION ALL
+    SELECT 9, 'Santa Cruz', 'Plan Tres Mil', -17.84, -63.13 FROM dual UNION ALL
+    SELECT 10, 'Santa Cruz', 'Warnes', -17.51, -63.16 FROM dual UNION ALL
+    SELECT 11, 'Santa Cruz', 'Montero', -17.34, -63.25 FROM dual UNION ALL
+    SELECT 12, 'Santa Cruz', 'Cotoca', -17.75, -62.99 FROM dual UNION ALL
+    SELECT 13, 'Santa Cruz', 'La Guardia', -17.89, -63.32 FROM dual UNION ALL
+    SELECT 14, 'Santa Cruz', 'Camiri', -20.04, -63.52 FROM dual UNION ALL
+    SELECT 15, 'La Paz', 'Centro', -16.5, -68.15 FROM dual UNION ALL
+    SELECT 16, 'La Paz', 'El Alto', -16.51, -68.2 FROM dual UNION ALL
+    SELECT 17, 'La Paz', 'Viacha', -16.65, -68.3 FROM dual UNION ALL
+    SELECT 18, 'La Paz', 'Achacachi', -16.05, -68.68 FROM dual UNION ALL
+    SELECT 19, 'La Paz', 'Copacabana', -16.16, -69.08 FROM dual UNION ALL
+    SELECT 20, 'La Paz', 'Patacamaya', -17.24, -67.92 FROM dual
   ) LOOP
-    SELECT id_municipio INTO v_municipio
-    FROM municipio
-    WHERE id_departamento = v_depto AND nombre = r.localidad;
+    MERGE INTO departamento d USING(SELECT r.depto nombre FROM dual) x ON(d.nombre=x.nombre)
+     WHEN NOT MATCHED THEN INSERT(nombre) VALUES(x.nombre);
+    SELECT id_departamento INTO v_depto FROM departamento WHERE nombre=r.depto;
+    INSERT INTO municipio(id_departamento,nombre,latitud,longitud,zona)
+    VALUES(v_depto,r.localidad,r.lat,r.lon,'URBANA') RETURNING id_municipio INTO v_municipio;
 
     v_codigo := 'ANH-FICT-' || TO_CHAR(r.n, 'FM000');
 
     INSERT INTO estacion_servicio (
-      codigo_anh, id_municipio, nombre, direccion, estado
+      codigo_anh, id_municipio, nombre, direccion, estado,
+      latitud,longitud,origen_ubicacion,fuente_ubicacion,fecha_ubicacion
     )
     VALUES (
-      v_codigo, v_municipio, r.nombre, r.direccion, 'ACTIVA'
+      v_codigo, v_municipio, 'Estacion SIM '||r.depto||' - '||r.localidad, 'Entorno municipal simulado: '||r.localidad, 'ACTIVA',
+      r.lat+0.001,
+      r.lon+0.001,
+      'SIMULADA','Punto de laboratorio desplazado del centro municipal; NO ubicacion real verificada',DATE '2026-05-31'
     )
     RETURNING id_estacion INTO v_estacion;
 

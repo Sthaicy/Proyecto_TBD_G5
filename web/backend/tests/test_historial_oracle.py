@@ -44,7 +44,8 @@ def login(name):
 
 def test_lote_y_cuentas_conservadas(oracle):
     conn=oracle['conn']
-    accounts=rows(conn,'SELECT username,password_hash FROM usuario_sistema ORDER BY username')
+    accounts=rows(conn,"""SELECT username,password_hash FROM usuario_sistema
+        WHERE username IN ('admin.prueba','analista.prueba','auditor.demo','operador.cbba') ORDER BY username""")
     assert {r[0] for r in accounts}=={'admin.prueba','analista.prueba','auditor.demo','operador.cbba'}
     assert all(r[1]==oracle['hash'] for r in accounts)
     assert rows(conn,'SELECT COUNT(*) FROM transaccion')[0][0]==50000
@@ -55,12 +56,91 @@ def test_lote_y_cuentas_conservadas(oracle):
     assert rows(conn,"SELECT COUNT(*) FROM alerta WHERE clave_deteccion LIKE 'MOTOR:%'")[0][0]>0
     assert rows(conn,"SELECT COUNT(*) FROM user_objects WHERE status='INVALID'")[0][0]==0
     assert rows(conn,"SELECT COUNT(*) FROM user_triggers WHERE status<>'ENABLED'")[0][0]==0
-    # Verify historical assignment evidence, not the operator's present station.
+    # Personal historico separado de las cuatro cuentas de acceso.
+    assert rows(conn,"SELECT COUNT(*) FROM usuario_sistema WHERE username LIKE 'historico.op.%' AND estado='INACTIVO'")[0][0]==40
     assert rows(conn,'''SELECT COUNT(*) FROM transaccion t JOIN surtidor s ON s.id_surtidor=t.id_surtidor
-        WHERE s.id_estacion<>(SELECT TO_NUMBER(SUBSTR(a.valor_nuevo,10)) FROM auditoria a
-         WHERE a.tabla='USUARIO_SISTEMA' AND a.id_registro=TO_CHAR(t.id_usuario)
-         AND a.valor_nuevo LIKE 'ESTACION:%' AND a.fecha_hora<=t.fecha_hora
-         ORDER BY a.fecha_hora DESC FETCH FIRST 1 ROW ONLY)''')[0][0]==0
+        JOIN usuario_sistema u ON u.id_usuario=t.id_usuario
+        WHERE u.id_estacion IS NULL OR s.id_estacion<>u.id_estacion
+        OR u.username NOT LIKE 'historico.op.%'
+        OR SUBSTR(u.username,-1)<>CASE WHEN EXTRACT(HOUR FROM t.fecha_hora)<14 THEN '1' ELSE '2' END''')[0][0]==0
+
+
+def test_todas_las_estaciones_operan_todo_el_periodo(oracle):
+    conn=oracle['conn']
+    coverage=rows(conn,'''SELECT s.id_estacion,COUNT(DISTINCT TRUNC(CAST(t.fecha_hora AS DATE))),
+        COUNT(DISTINCT TO_CHAR(t.fecha_hora,'YYYY-MM')),COUNT(DISTINCT t.id_usuario)
+        FROM transaccion t JOIN surtidor s ON s.id_surtidor=t.id_surtidor
+        WHERE t.estado_despacho='DESPACHADA' GROUP BY s.id_estacion''')
+    assert len(coverage)==20
+    assert all((days,months,operators)==(183,6,2) for _,days,months,operators in coverage)
+    assert rows(conn,"SELECT COUNT(DISTINCT id_persona) FROM transaccion WHERE estado_despacho='DESPACHADA'")[0][0]==1000
+    assert rows(conn,"""SELECT COUNT(DISTINCT cv.id_vehiculo) FROM carga_vehicular cv
+        JOIN transaccion t ON t.id_transaccion=cv.id_transaccion WHERE t.estado_despacho='DESPACHADA'""")[0][0]==1500
+
+
+def test_inventario_cronologico_y_alertas_proceden_del_motor(oracle):
+    conn=oracle['conn']
+    # No basta con un cierre positivo: ningun movimiento intermedio debe agotar
+    # el tanque o superar su capacidad. Agrupar empates evita un orden inventado.
+    assert rows(conn,'''SELECT COUNT(*) FROM (
+        SELECT m.id_tanque,t.capacidad,SUM(m.cantidad) OVER
+        (PARTITION BY m.id_tanque ORDER BY m.fecha_hora ROWS UNBOUNDED PRECEDING) saldo
+        FROM (SELECT id_tanque,fecha_hora,SUM(cantidad) cantidad FROM v_movimiento_tanque
+              GROUP BY id_tanque,fecha_hora) m JOIN tanque t ON t.id_tanque=m.id_tanque)
+        WHERE saldo < -0.001 OR saldo > capacidad+0.001''')[0][0]==0
+    assert rows(conn,"SELECT COUNT(*) FROM alerta WHERE clave_deteccion NOT LIKE 'MOTOR:%'")[0][0]==0
+    assert rows(conn,'''SELECT COUNT(*) FROM alerta a JOIN transaccion t ON t.id_transaccion=a.id_transaccion
+        WHERE t.estado_despacho<>'DESPACHADA' ''')[0][0]==0
+
+
+def test_operadores_historicos_no_habilitan_acceso_web(oracle):
+    client=TestClient(main.app)
+    response=client.post('/api/login',headers=HEADERS,
+        json={'usuario':'historico.op.001.1','clave':'!HISTORICO_SIN_ACCESO!'})
+    assert response.status_code==401
+
+
+def test_contexto_v2_y_geografia_del_lote(oracle):
+    conn=oracle['conn']
+    assert rows(conn,"SELECT COUNT(*) FROM estacion_servicio WHERE origen_ubicacion='SIMULADA' AND latitud IS NOT NULL AND longitud IS NOT NULL")[0][0]==20
+    assert rows(conn,'SELECT COUNT(*) FROM referencia_trayecto')[0][0]==380
+    assert rows(conn,"SELECT COUNT(*) FROM transaccion WHERE origen_registro<>'HISTORICO' OR fecha_registro IS NULL")[0][0]==0
+    assert rows(conn,'''SELECT COUNT(*) FROM carga_vehicular cv JOIN transaccion t ON t.id_transaccion=cv.id_transaccion
+        WHERE cv.id_titular_aplicado<>t.id_persona OR cv.id_ruat_aplicado IS NULL
+        OR cv.id_tipo_aplicado IS NULL OR cv.id_uso_aplicado IS NULL OR cv.cilindrada_aplicada IS NULL''')[0][0]==0
+    assert rows(conn,"SELECT COUNT(*) FROM evaluacion_regla WHERE resultado='CUMPLE'")[0][0]>0
+    assert rows(conn,'''SELECT COUNT(*) FROM evaluacion_regla e WHERE e.resultado='INCUMPLE'
+        AND NOT EXISTS(SELECT 1 FROM alerta a WHERE a.id_regla=e.id_regla AND a.id_transaccion=e.id_transaccion)''')[0][0]==0
+    assert rows(conn,'''SELECT COUNT(*) FROM alerta a WHERE NOT EXISTS
+        (SELECT 1 FROM evaluacion_regla e WHERE e.id_regla=a.id_regla
+         AND e.id_transaccion=a.id_transaccion AND e.resultado='INCUMPLE')''')[0][0]==0
+
+
+def test_contexto_capturado_no_sigue_cambios_del_maestro(oracle):
+    conn=oracle['conn']
+    tx,vehicle,usage=rows(conn,'''SELECT id_transaccion,id_vehiculo,id_uso_aplicado
+        FROM carga_vehicular ORDER BY id_transaccion FETCH FIRST 1 ROW ONLY''')[0]
+    other=rows(conn,'SELECT MIN(id_tipo_uso) FROM tipo_uso WHERE id_tipo_uso<>:uso',uso=usage)[0][0]
+    try:
+        with conn.cursor() as cur:
+            cur.execute('UPDATE vehiculo SET id_tipo_uso=:uso WHERE id_vehiculo=:vehiculo',uso=other,vehiculo=vehicle)
+        assert rows(conn,'SELECT id_uso_aplicado FROM carga_vehicular WHERE id_transaccion=:tx',tx=tx)[0][0]==usage
+        with pytest.raises(oracledb.DatabaseError,match='ORA-20112'):
+            with conn.cursor() as cur:
+                cur.execute('UPDATE carga_vehicular SET id_uso_aplicado=:uso WHERE id_transaccion=:tx',uso=other,tx=tx)
+    finally:
+        conn.rollback()
+
+
+def test_regla_evaluada_sin_alerta_tambien_conserva_su_version(oracle):
+    conn=oracle['conn']
+    rule=rows(conn,"SELECT MIN(id_regla) FROM evaluacion_regla WHERE resultado='CUMPLE'")[0][0]
+    try:
+        with pytest.raises(oracledb.DatabaseError,match='ORA-20114'):
+            with conn.cursor() as cur:
+                cur.execute('UPDATE regla SET valor_limite=valor_limite+1 WHERE id_regla=:id',id=rule)
+    finally:
+        conn.rollback()
 
 
 def test_interfaz_historial_y_venta_nueva(oracle):
@@ -83,14 +163,14 @@ def test_interfaz_historial_y_venta_nueva(oracle):
     assert response.status_code==201,response.text
     operator=login('operador.cbba'); ids=[]
     for i in range(3):
-        data={'vehiculo':vehicle,'surtidor':pump,'cantidad':'40'}
+        data={'vehiculo':vehicle,'cobro_confirmado': True, 'surtidor':pump,'cantidad':'40'}
         quote=operator.post('/api/cargas/cotizacion',headers=HEADERS,json=data)
         assert quote.status_code==200,quote.text
         response=operator.post('/api/cargas',headers=HEADERS,json={**data,'cotizacion':quote.json()['cotizacion'],'idempotency_key':secrets.token_hex(16)})
         assert response.status_code==201,response.text
-        assert response.json()['alertas_generadas']==(1 if i==2 else 0)
+        assert any(a['tipo']=='LIMITE_VOLUMEN' for a in response.json()['alertas']) == (i==2)
         ids.append(response.json()['id'])
-    alert=next(a for a in auditor.get('/api/alertas').json() if a['operacion']==ids[-1])
+    alert=next(a for a in auditor.get('/api/alertas').json() if a['operacion']==ids[-1] and a['tipo']=='LIMITE_VOLUMEN')
     evidence=auditor.get(f"/api/alertas/{alert['id']}/operaciones").json()
     assert {r['id'] for r in evidence}==set(ids)
     assert evidence[0]['valor_observado']==120 and evidence[0]['valor_umbral_aplicado']==100

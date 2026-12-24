@@ -14,7 +14,7 @@ const territorio = (() => {
   const etiqueta = e => e.nombre + ' · ' + e.municipio + ' · ' + e.codigo;
   const fecha = d => d.toISOString().slice(0, 10);
   const inicio = [[-22.9, -69.7], [-9.6, -57.4]];
-  let seguirHoy = true;
+  let seguirHoy = true, mapaCentrado = false;
   let mapa, puntos, estaciones = [], estacion, bomba = '', datos, ultimaConsulta, version = 0, versionMapa = 0;
   const opcion = (nombre, valor) => new Option(nombre, valor);
 
@@ -50,11 +50,15 @@ const territorio = (() => {
       if (!grupos.has(clave)) grupos.set(clave, []);
       grupos.get(clave).push(e);
     }
+    if (!mapaCentrado && grupos.size) {
+      mapa.fitBounds([...grupos.values()].map(grupo => ubicacion(grupo[0])), {padding: [25, 25], maxZoom: 13});
+      mapaCentrado = true;
+    }
     for (const grupo of grupos.values()) {
       const e = grupo[0];
       const elegido = grupo.some(s => s.id === estacion?.id);
       const nivelGrupo = grupo.some(s => s.alta) ? 'alta' : grupo.some(s => s.alertas) ? 'media' : 'normal';
-      const aproximada = grupo.some(s => !validas(s.latitud, s.longitud));
+      const aproximada = grupo.some(s => !validas(s.latitud, s.longitud) || s.origen_ubicacion !== 'VERIFICADA');
       const marca = L.circleMarker(ubicacion(e), {
         radius: elegido ? 10 : 7, color: elegido ? '#082844' : '#fff', weight: 2,
         fillColor: colores[nivelGrupo], fillOpacity: 1, dashArray: aproximada ? '3 2' : undefined
@@ -62,7 +66,9 @@ const territorio = (() => {
       const ayuda = document.createElement('span');
       ayuda.textContent = grupo.map(s => s.nombre + ' · ' + s.departamento + ' / ' + s.municipio +
         ' · ' + s.alertas + ' alertas activas · ' + s.observados + ' surtidores con alerta').join('\n') +
-        (aproximada ? '\nReferencia municipal (aproximada)' : '');
+        '\n' + grupo.map(s => s.origen_ubicacion === 'SIMULADA' ? 'Ubicación simulada de laboratorio' :
+          !validas(s.latitud, s.longitud) ? 'Referencia municipal aproximada' :
+          s.origen_ubicacion === 'VERIFICADA' ? 'Ubicación verificada' : 'Ubicación aproximada').join(' · ');
       ayuda.style.whiteSpace = 'pre-line';
       marca.bindTooltip(ayuda);
       if (grupo.length === 1) marca.on('click', () => seleccionar(e));
@@ -80,6 +86,7 @@ const territorio = (() => {
       marca.on('mouseover', () => marca.setRadius(11)).on('mouseout', () => marca.setRadius(elegido ? 10 : 7));
     }
     nodo('mapa-resumen').textContent = visibles.length + ' estaciones · ' +
+      visibles.filter(e => e.origen_ubicacion === 'SIMULADA').length + ' con ubicación simulada · ' +
       visibles.filter(e => ubicacion(e) && !validas(e.latitud, e.longitud)).length + ' con ubicación municipal aproximada · ' +
       visibles.filter(e => !ubicacion(e)).length + ' sin ubicación. Verde: sin alertas activas. Ámbar: otras activas. Rojo: altas o críticas.';
   }

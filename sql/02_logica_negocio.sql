@@ -51,6 +51,7 @@ BEGIN
    IF p_periodo IS NULL THEN RAISE_APPLICATION_ERROR(-20231,'Selecciona un periodo para esta regla.'); END IF;
    SELECT dias INTO v_dias FROM tipo_periodo WHERE id_tipo_periodo=p_periodo;
    IF v_dias IS NULL OR v_dias<=0 THEN RAISE_APPLICATION_ERROR(-20231,'El periodo debe tener dias positivos.'); END IF;
+   IF v_codigo='CUPO_SUBVENCIONADO' AND v_dias<>7 THEN RAISE_APPLICATION_ERROR(-20231,'El cupo subvencionado debe ser semanal (7 dias).'); END IF;
  END IF;
  IF v_codigo IN ('LIMITE_FRECUENCIA','MULTIPLES_ESTACIONES','MAX_VEHICULOS') AND p_umbral<>TRUNC(p_umbral) THEN
    RAISE_APPLICATION_ERROR(-20231,'El limite de conteo debe ser entero.'); END IF;
@@ -83,6 +84,7 @@ AUTHID DEFINER AS
  v_veh NUMBER; v_persona NUMBER; v_titular NUMBER; v_fecha TIMESTAMP; v_comb NUMBER; v_cantidad NUMBER;
  v_cap NUMBER; v_unidad NUMBER; v_simbolo VARCHAR2(10); v_tipo NUMBER; v_uso NUMBER;
  v_cilindrada NUMBER; v_departamento NUMBER; v_zona VARCHAR2(10); v_municipio NUMBER;
+ v_estacion NUMBER; v_estacion_anterior NUMBER; v_trayecto NUMBER; v_resultado VARCHAR2(15);
  v_inicio TIMESTAMP; v_observado NUMBER; v_umbral NUMBER; v_alerta NUMBER; v_ref NUMBER;
  v_unidad_eval NUMBER; v_unidad_conteo NUMBER; v_unidad_min NUMBER; v_detalle VARCHAR2(400);
  v_anterior NUMBER; v_anterior_fecha TIMESTAMP; v_origen NUMBER; v_viaje NUMBER;
@@ -91,20 +93,15 @@ AUTHID DEFINER AS
 BEGIN
  p_generadas:=0;
  SELECT cv.id_vehiculo,t.id_persona,t.fecha_hora,t.id_combustible,cv.capacidad_aplicada_lt,
-        c.id_unidad,u.simbolo,f.id_tipo_vehiculo,v.id_tipo_uso,f.cilindrada_cc,m.id_departamento,m.zona,m.id_municipio
- INTO v_veh,v_persona,v_fecha,v_comb,v_cap,v_unidad,v_simbolo,v_tipo,v_uso,v_cilindrada,v_departamento,v_zona,v_municipio
+        c.id_unidad,u.simbolo,cv.id_tipo_aplicado,cv.id_uso_aplicado,cv.cilindrada_aplicada,m.id_departamento,m.zona,m.id_municipio,cv.id_titular_aplicado,e.id_estacion
+ INTO v_veh,v_persona,v_fecha,v_comb,v_cap,v_unidad,v_simbolo,v_tipo,v_uso,v_cilindrada,v_departamento,v_zona,v_municipio,v_titular,v_estacion
  FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
  JOIN vehiculo v ON v.id_vehiculo=cv.id_vehiculo JOIN ficha_aduana f ON f.id_ficha=v.id_ficha
  JOIN combustible c ON c.id_combustible=t.id_combustible JOIN unidad_medida u ON u.id_unidad=c.id_unidad
  JOIN surtidor s ON s.id_surtidor=t.id_surtidor JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
  JOIN municipio m ON m.id_municipio=e.id_municipio
  WHERE t.id_transaccion=p_tx AND t.estado_despacho='DESPACHADA';
- -- La titularidad se resuelve en la fecha de la operación, no por el comprador.
- BEGIN
-  SELECT id_persona INTO v_titular FROM registro_ruat WHERE id_vehiculo=v_veh
-   AND fecha_inicio<=v_fecha AND(fecha_fin IS NULL OR fecha_fin>v_fecha);
- EXCEPTION WHEN NO_DATA_FOUND THEN v_titular:=NULL;
- END;
+ -- Titularidad, categoria, uso y cilindrada son los capturados al registrar la carga.
  -- Mismo orden de bloqueo que el backend: vehiculo, despues persona.
  SELECT id_vehiculo INTO v_dummy FROM vehiculo WHERE id_vehiculo=v_veh FOR UPDATE;
  SELECT id_persona INTO v_dummy FROM persona WHERE id_persona=v_persona FOR UPDATE;
@@ -130,7 +127,7 @@ BEGIN
   validar_parametros_alerta(r.id_tipo_regla,r.id_tipo_periodo,r.valor_limite,r.tipo_limite,r.accion);
   v_inicio:=v_fecha-NUMTODSINTERVAL(NVL(r.dias,0),'DAY');
   v_observado:=NULL; v_umbral:=r.valor_limite; v_unidad_eval:=v_unidad;
-  v_ref:=NULL; v_anterior:=NULL; v_motivo:=NULL; v_no_aplica:=FALSE;
+  v_ref:=NULL; v_trayecto:=NULL; v_anterior:=NULL; v_motivo:=NULL; v_no_aplica:=FALSE;
   v_detalle:=SUBSTR(r.codigo||' / version '||r.version_num||'. ',1,180);
   CASE r.codigo
    WHEN 'CAPACIDAD_TANQUE' THEN
@@ -180,12 +177,10 @@ BEGIN
      SELECT COUNT(DISTINCT cv.id_vehiculo),NVL(SUM(d.cantidad),0) INTO v_num,v_observado
      FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
      JOIN detalle_transaccion d ON d.id_transaccion=t.id_transaccion
-     WHERE EXISTS (SELECT 1 FROM registro_ruat rr WHERE rr.id_vehiculo=cv.id_vehiculo
-      AND rr.id_persona=v_titular AND rr.fecha_inicio<=t.fecha_hora
-      AND(rr.fecha_fin IS NULL OR rr.fecha_fin>t.fecha_hora))
+     WHERE cv.id_titular_aplicado=v_titular
      AND t.estado_despacho='DESPACHADA' AND d.id_combustible=v_comb
      AND t.fecha_hora>v_inicio AND(t.fecha_hora<v_fecha OR(t.fecha_hora=v_fecha AND t.id_transaccion<=p_tx));
-     IF v_num<2 THEN v_observado:=NULL; v_motivo:='No hay operaciones de al menos dos vehículos del titular en el período.';
+     IF v_num<2 THEN v_observado:=NULL; v_no_aplica:=TRUE;
      END IF;
     ELSE v_motivo:='El combustible no está medido en litros.';
     END IF;
@@ -205,30 +200,49 @@ BEGIN
    WHEN 'GEOLOCALIZACION' THEN
     BEGIN
      BEGIN
-      SELECT id_transaccion,fecha_hora,id_municipio INTO v_anterior,v_anterior_fecha,v_origen FROM (
-        SELECT t.id_transaccion,t.fecha_hora,e.id_municipio FROM transaccion t
+      SELECT id_transaccion,fecha_hora,id_municipio,id_estacion INTO v_anterior,v_anterior_fecha,v_origen,v_estacion_anterior FROM (
+        SELECT t.id_transaccion,t.fecha_hora,e.id_municipio,e.id_estacion FROM transaccion t
         JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion JOIN surtidor s ON s.id_surtidor=t.id_surtidor
         JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
         WHERE cv.id_vehiculo=v_veh AND t.estado_despacho='DESPACHADA' AND t.fecha_hora>v_inicio
         AND(t.fecha_hora<v_fecha OR(t.fecha_hora=v_fecha AND t.id_transaccion<p_tx))
         ORDER BY t.fecha_hora DESC,t.id_transaccion DESC) WHERE ROWNUM=1;
      EXCEPTION WHEN NO_DATA_FOUND THEN
-      v_motivo:='No hay una operación previa del vehículo dentro de la ventana.';
+      v_no_aplica:=TRUE;
      END;
-     IF v_anterior IS NOT NULL AND v_origen=v_municipio THEN
+     IF v_anterior IS NOT NULL AND v_estacion_anterior=v_estacion THEN
       v_no_aplica:=TRUE;
      ELSIF v_anterior IS NOT NULL THEN
       BEGIN
-       SELECT tiempo_min_minutos INTO v_viaje FROM tiempo_viaje
-        WHERE id_origen=v_origen AND id_destino=v_municipio AND fecha_actualizacion<=v_fecha;
-       v_observado:=(CAST(v_fecha AS DATE)-CAST(v_anterior_fecha AS DATE))*1440;
+       SELECT id_trayecto,tiempo_min_minutos INTO v_trayecto,v_viaje FROM referencia_trayecto
+        WHERE id_estacion_origen=v_estacion_anterior AND id_estacion_destino=v_estacion
+         AND vigente_desde<=v_fecha AND(vigente_hasta IS NULL OR vigente_hasta>v_fecha);
+      EXCEPTION WHEN NO_DATA_FOUND THEN
+       -- Compatibilidad con fixtures/estaciones antiguas sin coordenadas propias.
+       -- Las sedes nuevas con ubicacion no sustituyen una ruta faltante por una estimacion silenciosa.
+       SELECT COUNT(*) INTO v_num FROM estacion_servicio WHERE id_estacion IN(v_estacion_anterior,v_estacion)
+         AND latitud IS NOT NULL AND longitud IS NOT NULL AND origen_ubicacion IN ('SIMULADA','VERIFICADA');
+       IF v_num>0 THEN
+        v_motivo:='No hay referencia de trayecto vigente entre las estaciones.';
+       ELSIF v_origen=v_municipio THEN v_no_aplica:=TRUE;
+       ELSE
+        BEGIN
+         SELECT tiempo_min_minutos INTO v_viaje FROM tiempo_viaje
+          WHERE id_origen=v_origen AND id_destino=v_municipio AND fecha_actualizacion<=v_fecha;
+        EXCEPTION WHEN NO_DATA_FOUND THEN v_motivo:='No hay un tiempo de viaje vigente para los municipios del trayecto.';
+        END;
+       END IF;
+      END;
+      IF v_motivo IS NULL AND NOT v_no_aplica THEN
+       v_observado:=EXTRACT(DAY FROM (v_fecha-v_anterior_fecha))*1440
+        +EXTRACT(HOUR FROM (v_fecha-v_anterior_fecha))*60
+        +EXTRACT(MINUTE FROM (v_fecha-v_anterior_fecha))
+        +EXTRACT(SECOND FROM (v_fecha-v_anterior_fecha))/60;
        v_umbral:=v_viaje*r.valor_limite; v_inicio:=v_anterior_fecha; v_unidad_eval:=v_unidad_min;
        IF v_unidad_min IS NULL THEN
-        v_observado:=NULL; v_motivo:='No está configurada una unidad de minutos.';
+        v_observado:=NULL; v_motivo:='No esta configurada una unidad de minutos.';
        END IF;
-      EXCEPTION WHEN NO_DATA_FOUND THEN
-       v_motivo:='No hay un tiempo de viaje vigente para los municipios del trayecto.';
-      END;
+      END IF;
      END IF;
     EXCEPTION WHEN NO_DATA_FOUND THEN
      v_observado:=NULL; v_motivo:='Falta información geográfica necesaria para evaluar el trayecto.';
@@ -238,15 +252,21 @@ BEGIN
   IF v_observado IS NULL AND v_motivo IS NULL AND NOT v_no_aplica THEN
    v_motivo:='Falta información necesaria para evaluar esta regla.';
   END IF;
-  IF v_motivo IS NOT NULL THEN
-   MERGE INTO evaluacion_regla e USING(SELECT r.id_regla id_regla,p_tx id_transaccion FROM dual) x
-    ON(e.id_regla=x.id_regla AND e.id_transaccion=x.id_transaccion)
-    WHEN MATCHED THEN UPDATE SET e.fecha=LOCALTIMESTAMP,e.motivo=v_motivo
-    WHEN NOT MATCHED THEN INSERT(id_regla,id_transaccion,id_vehiculo,fecha,motivo)
-     VALUES(x.id_regla,x.id_transaccion,v_veh,LOCALTIMESTAMP,v_motivo);
-  ELSE
-   DELETE FROM evaluacion_regla WHERE id_regla=r.id_regla AND id_transaccion=p_tx;
-  END IF;
+  v_resultado:=CASE WHEN v_no_aplica THEN 'NO_APLICA'
+   WHEN v_motivo IS NOT NULL THEN 'NO_EVALUABLE'
+   WHEN (r.codigo='GEOLOCALIZACION' AND v_observado<v_umbral)
+     OR(r.codigo<>'GEOLOCALIZACION' AND v_observado>v_umbral) THEN 'INCUMPLE'
+   ELSE 'CUMPLE' END;
+  MERGE INTO evaluacion_regla e USING(SELECT r.id_regla id_regla,p_tx id_transaccion FROM dual) x
+   ON(e.id_regla=x.id_regla AND e.id_transaccion=x.id_transaccion)
+   WHEN MATCHED THEN UPDATE SET e.fecha=LOCALTIMESTAMP,e.motivo=NVL(v_motivo,v_resultado),
+    e.resultado=v_resultado,e.version_regla=r.version_num,e.valor_observado=ROUND(v_observado,4),
+    e.valor_umbral=ROUND(v_umbral,4),e.id_unidad=v_unidad_eval,e.inicio_ventana=v_inicio,
+    e.fin_ventana=v_fecha,e.id_referencia=v_ref,e.id_trayecto=v_trayecto
+   WHEN NOT MATCHED THEN INSERT(id_regla,id_transaccion,id_vehiculo,fecha,motivo,resultado,version_regla,
+    valor_observado,valor_umbral,id_unidad,inicio_ventana,fin_ventana,id_referencia,id_trayecto)
+   VALUES(x.id_regla,x.id_transaccion,v_veh,LOCALTIMESTAMP,NVL(v_motivo,v_resultado),v_resultado,r.version_num,
+    ROUND(v_observado,4),ROUND(v_umbral,4),v_unidad_eval,v_inicio,v_fecha,v_ref,v_trayecto);
   IF v_observado IS NOT NULL AND ((r.codigo='GEOLOCALIZACION' AND v_observado<v_umbral)
      OR(r.codigo<>'GEOLOCALIZACION' AND v_observado>v_umbral)) THEN
    IF v_unidad_eval IS NULL THEN RAISE_APPLICATION_ERROR(-20232,'Falta unidad de evaluacion del motor.'); END IF;
@@ -269,9 +289,7 @@ BEGIN
     INSERT INTO alerta_operacion(id_alerta,id_transaccion)
     SELECT v_alerta,t.id_transaccion FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
     WHERE t.estado_despacho='DESPACHADA'
-     AND ((r.codigo='CONCENTRACION_PROPIETARIO' AND EXISTS (
-       SELECT 1 FROM registro_ruat rr WHERE rr.id_vehiculo=cv.id_vehiculo AND rr.id_persona=v_titular
-       AND rr.fecha_inicio<=t.fecha_hora AND(rr.fecha_fin IS NULL OR rr.fecha_fin>t.fecha_hora))) OR
+     AND ((r.codigo='CONCENTRACION_PROPIETARIO' AND cv.id_titular_aplicado=v_titular) OR
           (r.codigo<>'CONCENTRACION_PROPIETARIO' AND cv.id_vehiculo=v_veh))
      AND (r.codigo='GEOLOCALIZACION' OR t.id_combustible=v_comb)
      AND ((r.codigo IN ('CAPACIDAD_TANQUE','MAX_VEHICULOS') AND t.id_transaccion=p_tx)

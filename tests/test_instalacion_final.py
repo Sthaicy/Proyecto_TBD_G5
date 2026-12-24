@@ -44,7 +44,7 @@ def test_todas_las_entradas_sql_resuelven_sus_dependencias():
 def test_instalador_crea_un_modelo_completo_sin_migraciones_ni_borrados():
     source = expand_sql(ROOT / 'sql/instalar_sistema.sql')
     tables = re.findall(r'^CREATE TABLE (\w+)', source, re.M | re.I)
-    assert len(tables) == len(set(tables)) == 44
+    assert len(tables) == len(set(tables)) == 43
     assert {'alerta_operacion', 'evaluacion_regla', 'auth_access_log'} <= set(tables)
     assert not re.search(r'EXECUTE IMMEDIATE\s+\x27CREATE TABLE', source, re.I)
     assert not re.search(r'^\s*(DROP|TRUNCATE)\s+(TABLE|USER)', source, re.M | re.I)

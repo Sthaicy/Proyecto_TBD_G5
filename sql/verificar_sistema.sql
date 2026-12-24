@@ -9,7 +9,7 @@ BEGIN
  IF USER<>'FUEL_APP' OR SYS_CONTEXT('USERENV','CON_NAME')<>'FREEPDB1' THEN
   RAISE_APPLICATION_ERROR(-20870,'Usar FUEL_APP en FREEPDB1.'); END IF;
  SELECT COUNT(*) INTO n FROM user_tables;
- IF n<>44 THEN RAISE_APPLICATION_ERROR(-20870,'Se requieren 44 tablas.'); END IF;
+ IF n<>43 THEN RAISE_APPLICATION_ERROR(-20870,'Se requieren 43 tablas.'); END IF;
  SELECT COUNT(*) INTO n FROM user_objects WHERE status='INVALID';
  IF n<>0 THEN RAISE_APPLICATION_ERROR(-20870,'Hay objetos invalidos; consultar USER_ERRORS.'); END IF;
  SELECT COUNT(*) INTO n FROM user_constraints WHERE status<>'ENABLED' OR validated<>'VALIDATED';
@@ -18,10 +18,10 @@ BEGIN
  IF n<>0 THEN RAISE_APPLICATION_ERROR(-20870,'Hay triggers deshabilitados.'); END IF;
  SELECT COUNT(*) INTO n FROM user_objects WHERE status='VALID' AND object_name IN
   ('EVALUAR_ALERTAS_VENTA','VALIDAR_PARAMETROS_ALERTA','FN_VOLUMEN_VEHICULO',
-   'BLOQUEAR_STOCK_SURTIDOR','CAMBIAR_ESTADO_USUARIO_WEB','TRG_ALERTA_HISTORIAL',
+   'FN_CUPO_SEMANAL','BLOQUEAR_STOCK_SURTIDOR','CAMBIAR_ESTADO_USUARIO_WEB','TRG_ALERTA_HISTORIAL',
    'V_BALANCE_TANQUE','V_CONCILIACION_TANQUE','V_DESPACHO_ESTACION','V_MOVIMIENTO_TANQUE');
- IF n<>10 THEN RAISE_APPLICATION_ERROR(-20870,'Falta un objeto funcional del sistema.'); END IF;
- DBMS_OUTPUT.PUT_LINE('Modelo final: 44 tablas, objetos validos y restricciones habilitadas.');
+ IF n<>11 THEN RAISE_APPLICATION_ERROR(-20870,'Falta un objeto funcional del sistema.'); END IF;
+ DBMS_OUTPUT.PUT_LINE('Modelo final: 43 tablas, objetos validos y restricciones habilitadas.');
 END;
 /
 @@diagnostico/indicadores.sql

@@ -12,8 +12,8 @@ BEGIN
   RAISE_APPLICATION_ERROR(-20870,'Usar FUEL_APP en FREEPDB1.');
  END IF;
  SELECT COUNT(*) INTO n FROM user_tables;
- IF n<>44 THEN
-  RAISE_APPLICATION_ERROR(-20870,'Se requieren las 44 tablas del modelo final. No ejecutar el esquema inicial sobre datos existentes.');
+ IF n<>43 THEN
+  RAISE_APPLICATION_ERROR(-20870,'Se requieren las 43 tablas del modelo final. No ejecutar el esquema inicial sobre datos existentes.');
  END IF;
  SELECT COUNT(*) INTO n FROM user_tab_columns WHERE
   (table_name='TRANSACCION' AND column_name IN ('IDEMPOTENCY_KEY','IDEMPOTENCY_FINGERPRINT')) OR
@@ -24,6 +24,26 @@ BEGIN
  END IF;
 END;
 /
+DECLARE n NUMBER;
+BEGIN
+ SELECT COUNT(*) INTO n FROM user_tab_columns WHERE
+  (table_name='ESTACION_SERVICIO' AND column_name='ORIGEN_UBICACION') OR
+  (table_name='CARGA_VEHICULAR' AND column_name IN ('ID_TITULAR_APLICADO','ID_TIPO_APLICADO','ID_USO_APLICADO','CILINDRADA_APLICADA')) OR
+  (table_name='EVALUACION_REGLA' AND column_name IN ('RESULTADO','VERSION_REGLA','ID_TRAYECTO')) OR
+  (table_name='TRANSACCION' AND column_name IN ('FECHA_REGISTRO','ORIGEN_REGISTRO'));
+ IF n<>10 THEN RAISE_APPLICATION_ERROR(-20870,'Faltan columnas de contexto: aplicar el borrador de migracion sobre datos operativos vacios.'); END IF;
+END;
+/
+DECLARE n NUMBER;
+BEGIN
+ SELECT COUNT(*) INTO n FROM user_tab_columns WHERE
+ (table_name='CARGA_VEHICULAR' AND column_name IN ('HUELLA_CONFIRMADA','ID_HUELLA_APLICADA','CUPO_SEMANAL_APLICADO')) OR
+ (table_name='TRANSACCION' AND column_name='COBRO_CONFIRMADO');
+ IF n<>4 THEN RAISE_APPLICATION_ERROR(-20870,'Faltan columnas V3: aplicar migracion externa antes de recompilar.'); END IF;
+END;
+/
+@@06_cupo_semanal.sql
+@@05_contexto_historico.sql
 @@04_indicadores_estaciones.sql
 @@02_logica_negocio.sql
 @@03_permisos_web.sql

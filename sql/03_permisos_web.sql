@@ -42,6 +42,7 @@ BEGIN
  conceder('tipo_vehiculo','SELECT','FUEL_WEB_READ_R');
  conceder('tipo_uso','SELECT','FUEL_WEB_READ_R');
  conceder('tipo_periodo','SELECT','FUEL_WEB_READ_R');
+ conceder('referencia_trayecto','SELECT','FUEL_WEB_READ_R');
  conceder('referencia_consumo','SELECT','FUEL_WEB_READ_R');
  conceder('auditoria','SELECT','FUEL_WEB_READ_R');
  conceder('auditoria','INSERT','FUEL_WEB_WRITE_R');
@@ -73,6 +74,9 @@ BEGIN
  conceder('medicion_tanque','INSERT','FUEL_WEB_WRITE_R');
  conceder('ajuste_inventario','SELECT','FUEL_WEB_READ_R');
  conceder('ajuste_inventario','INSERT','FUEL_WEB_WRITE_R');
+ conceder('fn_cupo_semanal','EXECUTE','FUEL_WEB_EXEC_R');
+ conceder('huella_digital','SELECT','FUEL_WEB_READ_R');
+ conceder('huella_digital','INSERT','FUEL_WEB_WRITE_R');
  conceder('evaluar_alertas_venta','EXECUTE','FUEL_WEB_EXEC_R');
  conceder('validar_parametros_alerta','EXECUTE','FUEL_WEB_EXEC_R');
  conceder('cambiar_estado_usuario_web','EXECUTE','FUEL_WEB_EXEC_R');

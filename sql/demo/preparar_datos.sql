@@ -43,6 +43,8 @@ BEGIN
   (SELECT 1 FROM tipo_periodo WHERE nombre='DEFENSA_24H');
  INSERT INTO tipo_tarifa(codigo,descripcion) SELECT 'INTERNACIONAL','Tarifa sin subvención' FROM dual
   WHERE NOT EXISTS(SELECT 1 FROM tipo_tarifa WHERE codigo='INTERNACIONAL');
+ INSERT INTO tipo_periodo(nombre,dias) SELECT 'DEFENSA_SEMANAL',7 FROM dual WHERE NOT EXISTS
+  (SELECT 1 FROM tipo_periodo WHERE nombre='DEFENSA_SEMANAL');
  SELECT id_tipo_tarifa INTO tarifa FROM tipo_tarifa WHERE codigo='INTERNACIONAL';
  INSERT INTO precio_combustible(id_combustible,id_tipo_tarifa,precio_bs,vigente_desde)
   SELECT comb,tarifa,8,ahora-2 FROM dual WHERE NOT EXISTS
@@ -59,6 +61,11 @@ BEGIN
    (SELECT 1 FROM estacion_servicio WHERE codigo_anh='DEF-ORIGEN');
  SELECT id_estacion INTO est_origen FROM estacion_servicio WHERE codigo_anh='DEF-ORIGEN';
  estacion_aux(est_origen);
+ INSERT INTO referencia_trayecto(id_estacion_origen,id_estacion_destino,distancia_km,
+  tiempo_min_minutos,vigente_desde,origen_dato,metodologia)
+ SELECT est_origen,est,30,60,ahora-2,'SIMULADA','DEF: referencia explicita de laboratorio, no ruta verificada'
+ FROM dual WHERE NOT EXISTS(SELECT 1 FROM referencia_trayecto
+  WHERE id_estacion_origen=est_origen AND id_estacion_destino=est);
  -- No se alteran tiempos de viaje reales: solo se inserta si el par no existe.
  INSERT INTO tiempo_viaje(id_origen,id_destino,distancia_km,tiempo_min_minutos,fecha_actualizacion)
   SELECT otro,mun,30,60,ahora-2 FROM dual WHERE NOT EXISTS
@@ -72,6 +79,9 @@ BEGIN
   INSERT INTO persona(ci,nombres,apellidos) SELECT 'DEF-'||caso.codigo,'Titular sintético',caso.codigo
    FROM dual WHERE NOT EXISTS(SELECT 1 FROM persona WHERE ci='DEF-'||caso.codigo);
   SELECT id_persona INTO titular FROM persona WHERE ci='DEF-'||caso.codigo;
+  INSERT INTO huella_digital(id_persona,plantilla_hash,fecha_registro,estado)
+  SELECT titular,'SIM-'||RAWTOHEX(SYS_GUID()),ahora-2,'ACTIVA' FROM dual WHERE NOT EXISTS
+   (SELECT 1 FROM huella_digital WHERE id_persona=titular);
   SELECT COUNT(*),MIN(id_ficha) INTO n,ficha FROM ficha_aduana
    WHERE id_marca=marca_id AND modelo='DEF_'||caso.codigo;
   IF n=0 THEN

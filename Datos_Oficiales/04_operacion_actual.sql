@@ -26,11 +26,16 @@ BEGIN
  SELECT id_registro_ruat,'HABILITADO',DATE '2026-12-01','Elegibilidad sintetica actual'
  FROM registro_beneficio WHERE motivo='Elegibilidad simulada H26';
  INSERT INTO tipo_periodo(nombre,dias) VALUES('DIARIO_ACTUAL',1) RETURNING id_tipo_periodo INTO periodo;
- INSERT INTO regla(id_tipo_regla,id_tipo_periodo,valor_limite,tipo_limite,accion,descripcion,vigente_desde,id_usuario_crea)
- VALUES((SELECT id_tipo_regla FROM tipo_regla WHERE codigo='CUPO_SUBVENCIONADO'),periodo,80,'INDIVIDUAL',
-  'COBRAR_EXCEDENTE','Cupo de laboratorio: 80 L subvencionados por dia',DATE '2026-12-01',
-  (SELECT id_usuario FROM usuario_sistema WHERE username='admin.prueba'));
- -- Se deja al administrador crear/activar las reglas actuales de alertas para mostrar el flujo.
+ -- El cupo semanal por defecto lo calcula fn_cupo_semanal, sin regla global superpuesta.
+ INSERT INTO tipo_periodo(nombre,dias) VALUES('SEMANAL_ACTUAL',7);
+ FOR r IN(SELECT 'CAPACIDAD_ACUMULADA' codigo,200 limite FROM dual UNION ALL
+   SELECT 'CONSUMO_ESPERADO',50 FROM dual UNION ALL SELECT 'GEOLOCALIZACION',1 FROM dual UNION ALL
+   SELECT 'CONCENTRACION_PROPIETARIO',150 FROM dual UNION ALL SELECT 'LIMITE_FRECUENCIA',3 FROM dual) LOOP
+  INSERT INTO regla(id_tipo_regla,id_tipo_periodo,valor_limite,tipo_limite,accion,descripcion,vigente_desde,id_usuario_crea)
+  VALUES((SELECT id_tipo_regla FROM tipo_regla WHERE codigo=r.codigo),periodo,r.limite,'INDIVIDUAL',
+   'GENERAR_ALERTA','Control vigente: '||r.codigo,DATE '2026-12-01',
+   (SELECT id_usuario FROM usuario_sistema WHERE username='admin.prueba'));
+ END LOOP;
 END;
 /
 COMMIT;

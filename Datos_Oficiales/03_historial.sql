@@ -1,4 +1,7 @@
--- Historial de laboratorio: junio a noviembre de 2026.
+-- Historial sintetico coherente: junio a noviembre de 2026.
+-- 1000 titulares NO son 1000 cuentas web. Las 20 estaciones operan los 183 dias.
+-- Reutiliza el generador por bucles del proyecto; no ejecuta datos DEF.
+-- Base historica: 13_historial_aleatorio_2026.sql (Git f6522e3), integrada en este archivo.
 -- Ejecutar despues de estaciones, usuarios y vehiculos.
 SET DEFINE OFF
 SET SQLBLANKLINES ON
@@ -18,6 +21,10 @@ DECLARE
   TYPE mapa IS TABLE OF NUMBER INDEX BY VARCHAR2(100);
 
   segs nums;
+  destinos nums;
+  sedes nums;
+  municipios nums;
+  orden_vehiculo mapa;
   vehs nums;
   personas nums;
   combust nums;
@@ -33,20 +40,23 @@ DECLARE
   bocas nums;
   btanques nums;
   bcomb nums;
-  operadores nums;
   bestaciones nums;
   operador NUMBER;
   admin_id NUMBER;
-  estacion_dia NUMBER;
-  ultimo_turno NUMBER:=-1;
+  rol_operador NUMBER;
+  persona_operador NUMBER;
+  turno_operador NUMBER;
+  operadores_sede mapa;
+  sede PLS_INTEGER;
+  hogar PLS_INTEGER;
+  contador PLS_INTEGER;
   generadas NUMBER;
   alertas_motor NUMBER:=0;
 
   pos_tanque mapa;
   ult_carga mapa;
   beneficio mapa;
-  permisos mapa;
-  bidon_diario mapa;
+  cobertura_diaria mapa;
   px mapa;
   pu mapa;
 
@@ -81,7 +91,6 @@ DECLARE
 
   normales NUMBER := 0;
   retenidas NUMBER := 0;
-  bidones NUMBER := 0;
   llenos NUMBER := 0;
   parciales NUMBER := 0;
   entregas NUMBER := 0;
@@ -100,9 +109,13 @@ DECLARE
   estado_tx VARCHAR2(10);
   despacho VARCHAR2(15);
   clave VARCHAR2(100);
-  clave_bidon VARCHAR2(100);
-  es_bidon BOOLEAN;
-  anomala BOOLEAN;
+  huella_ok NUMBER;
+  limite_semana NUMBER;
+  litros_sub NUMBER;
+  litros_normal NUMBER;
+  usado_semana mapa;
+  semana_clave VARCHAR2(100);
+  vehiculo_nuevo BOOLEAN;
 
   FUNCTION azar(a PLS_INTEGER, z PLS_INTEGER) RETURN PLS_INTEGER IS
   BEGIN
@@ -180,7 +193,8 @@ BEGIN
 
   SELECT COUNT(*) INTO n FROM usuario_sistema;
   exigir(n=4,'Se requieren solo las cuatro cuentas conservadas.');
-  SELECT id_usuario INTO operador FROM usuario_sistema WHERE username='operador.cbba' AND estado='ACTIVO';
+  SELECT id_rol INTO rol_operador FROM usuario_sistema
+  WHERE username='operador.cbba' AND estado='ACTIVO';
   SELECT id_usuario INTO admin_id FROM usuario_sistema WHERE username='admin.prueba' AND estado='ACTIVO';
 
   SELECT id_combustible INTO gas
@@ -232,8 +246,32 @@ BEGIN
     exigir(n = 0, 'Hay movimientos previos en un tanque del lote.');
   END LOOP;
 
-  SELECT s.id_surtidor,s.id_tanque,s.id_combustible,operador,s.id_estacion
-  BULK COLLECT INTO bocas,btanques,bcomb,operadores,bestaciones
+  SELECT id_estacion,id_municipio BULK COLLECT INTO sedes,municipios
+  FROM estacion_servicio
+  WHERE REGEXP_LIKE(codigo_anh,'^ANH-FICT-(00[1-9]|01[0-9]|020)$')
+  ORDER BY codigo_anh;
+
+  -- Dos turnos sinteticos por sede: 06:00-14:00 y 14:00-23:00.
+  -- Son identidades de personal del historial, NO nuevas credenciales de prueba.
+  -- Se conservan inactivas al publicar el lote: no habilitan acceso a la web.
+  FOR e IN 1 .. sedes.COUNT LOOP
+    orden_vehiculo(TO_CHAR(e)):=0;
+    FOR turno IN 1 .. 2 LOOP
+      INSERT INTO persona(ci,nombres,apellidos)
+      VALUES('SIMOP-'||TO_CHAR(e,'FM000')||'-'||turno,
+        'Operador sintetico '||TO_CHAR(e,'FM000'), 'Turno '||turno)
+      RETURNING id_persona INTO persona_operador;
+      INSERT INTO usuario_sistema(id_persona,id_rol,id_estacion,username,password_hash,estado,fecha_creacion)
+      VALUES(persona_operador,rol_operador,sedes(e),
+        'historico.op.'||TO_CHAR(e,'FM000')||'.'||turno,
+        '!HISTORICO_SIN_ACCESO!', 'INACTIVO',ini-1)
+      RETURNING id_usuario INTO operador;
+      operadores_sede(TO_CHAR(sedes(e))||':'||turno):=operador;
+    END LOOP;
+  END LOOP;
+
+  SELECT s.id_surtidor,s.id_tanque,s.id_combustible,s.id_estacion
+  BULK COLLECT INTO bocas,btanques,bcomb,bestaciones
   FROM surtidor s JOIN tanque t ON t.id_tanque=s.id_tanque
   JOIN estacion_servicio e ON e.id_estacion=s.id_estacion
   WHERE t.codigo IN ('SIM-T-GAS','SIM-T-DIE') AND s.estado='ACTIVO'
@@ -265,13 +303,9 @@ BEGIN
   VALUES ('DIARIO_H26', 1)
   RETURNING id_tipo_periodo INTO periodo;
 
-  INSERT INTO tipo_tarifa (codigo, descripcion)
-  VALUES ('H26_GENERAL', 'Tarifa de prueba')
-  RETURNING id_tipo_tarifa INTO tarifa;
+  SELECT id_tipo_tarifa INTO tarifa FROM tipo_tarifa WHERE codigo='INTERNACIONAL';
 
-  INSERT INTO tipo_tarifa (codigo, descripcion)
-  VALUES ('H26_BENEFICIO', 'Tarifa de prueba con beneficio simulado')
-  RETURNING id_tipo_tarifa INTO tarifa_ben;
+  SELECT id_tipo_tarifa INTO tarifa_ben FROM tipo_tarifa WHERE codigo='SUBVENCIONADO';
 
   SELECT id_tipo_regla INTO tipo_reg FROM tipo_regla WHERE codigo='CAPACIDAD_TANQUE';
 
@@ -293,7 +327,8 @@ BEGIN
   FOR r IN (SELECT 'LIMITE_VOLUMEN' codigo,100 limite FROM dual UNION ALL
             SELECT 'LIMITE_FRECUENCIA',1 FROM dual UNION ALL
             SELECT 'CONSUMO_ESPERADO',50 FROM dual UNION ALL
-            SELECT 'CONCENTRACION_PROPIETARIO',150 FROM dual) LOOP
+            SELECT 'CONCENTRACION_PROPIETARIO',150 FROM dual UNION ALL
+            SELECT 'CAPACIDAD_ACUMULADA',200 FROM dual UNION ALL SELECT 'GEOLOCALIZACION',1 FROM dual) LOOP
     INSERT INTO regla(id_tipo_regla,id_tipo_periodo,valor_limite,tipo_limite,accion,
       descripcion,vigente_desde,vigente_hasta,id_usuario_crea)
     VALUES((SELECT id_tipo_regla FROM tipo_regla WHERE codigo=r.codigo),periodo,r.limite,
@@ -318,13 +353,35 @@ BEGIN
       SELECT 1 FROM huella_digital h WHERE h.id_persona = p.id_persona
     );
 
+  -- Aproximacion de laboratorio entre centros municipales, NO rutas oficiales.
+  -- Distancia equirectangular local * 1.3 y velocidad media simulada de 30 km/h.
+  -- Ambos sentidos; nunca se fabrican coordenadas precisas de estaciones.
   INSERT INTO tiempo_viaje (
-    id_origen, id_destino, distancia_km, tiempo_min_minutos, fecha_actualizacion
+    id_origen,id_destino,distancia_km,tiempo_min_minutos,fecha_actualizacion
   )
-  SELECT x.id_municipio, y.id_municipio, 14, 35, ini
-  FROM municipio x CROSS JOIN municipio y
-  WHERE (x.nombre = 'Cochabamba' AND y.nombre = 'Quillacollo')
-     OR (y.nombre = 'Cochabamba' AND x.nombre = 'Quillacollo');
+  SELECT id_origen,id_destino,ROUND(km,2),CEIL(km/30*60+5),ini FROM (
+    SELECT x.id_municipio id_origen,y.id_municipio id_destino,
+      111.32*SQRT(POWER(x.latitud-y.latitud,2)+
+        POWER((x.longitud-y.longitud)*COS((x.latitud+y.latitud)/2*ACOS(-1)/180),2))*1.3 km
+    FROM municipio x CROSS JOIN municipio y
+    WHERE x.id_municipio<>y.id_municipio
+      AND x.id_municipio IN (SELECT id_municipio FROM estacion_servicio WHERE codigo_anh LIKE 'ANH-FICT-%')
+      AND y.id_municipio IN (SELECT id_municipio FROM estacion_servicio WHERE codigo_anh LIKE 'ANH-FICT-%')
+  );
+
+  -- 20 * 19 = 380 referencias dirigidas; incluyen estaciones del mismo municipio.
+  -- Parametros SINTETICOS: distancia local aproximada * 1.3, 30/70 km/h y margen fijo de 3 minutos.
+  INSERT INTO referencia_trayecto(id_estacion_origen,id_estacion_destino,distancia_km,
+    tiempo_min_minutos,vigente_desde,origen_dato,metodologia)
+  SELECT origen,destino,ROUND(km,3),ROUND(km/CASE WHEN km>50 THEN 70 ELSE 30 END*60+3,3),ini,'SIMULADA',
+    'H26: distancia entre puntos simulados * 1.3 / 30 km/h local o 70 km/h interurbano + 3 min; NO tiempo de ruta oficial'
+  FROM (
+    SELECT x.id_estacion origen,y.id_estacion destino,
+     111.32*SQRT(POWER(x.latitud-y.latitud,2)+POWER((x.longitud-y.longitud)*
+       COS((x.latitud+y.latitud)/2*ACOS(-1)/180),2))*1.3 km
+    FROM estacion_servicio x CROSS JOIN estacion_servicio y
+    WHERE x.id_estacion<>y.id_estacion AND x.codigo_anh LIKE 'ANH-FICT-%' AND y.codigo_anh LIKE 'ANH-FICT-%'
+  );
 
   INSERT INTO referencia_consumo (
     id_tipo_vehiculo, id_tipo_uso, id_combustible,
@@ -344,7 +401,7 @@ BEGIN
   DBMS_RANDOM.SEED(20261210);
 
   FOR i IN 1 .. vehs.COUNT LOOP
-    IF DBMS_RANDOM.VALUE < 0.20 THEN
+    IF TRUE THEN
       INSERT INTO registro_beneficio (
         id_registro_ruat, estado, fecha_inicio, fecha_fin, motivo
       )
@@ -353,224 +410,104 @@ BEGIN
       beneficio(TO_CHAR(vehs(i))) := id_ben;
     END IF;
 
-    clave := TO_CHAR(personas(i)) || ':' || TO_CHAR(combust(i));
-    IF NOT permisos.EXISTS(clave) THEN
-      INSERT INTO permiso_bidon (
-        id_persona, id_combustible, id_entidad, id_tipo_periodo,
-        motivo, cantidad_maxima, fecha_inicio, fecha_fin, estado
-      )
-      VALUES (
-        personas(i), combust(i), proveedor, periodo, 'Permiso ficticio H26',
-        40, ini, fin, 'VIGENTE'
-      )
-      RETURNING id_permiso INTO id_perm;
-      permisos(clave) := id_perm;
-    END IF;
   END LOOP;
 
   FOR mes IN 0 .. 5 LOOP
     FOR k IN 1 .. 2 LOOP
-      c := CASE k WHEN 1 THEN gas ELSE diesel END;
+      c:=CASE k WHEN 1 THEN gas ELSE diesel END;
       FOR t IN 1 .. 2 LOOP
-        id_tar := CASE t WHEN 1 THEN tarifa ELSE tarifa_ben END;
-        tasa := ROUND(
-          (CASE k WHEN 1 THEN 8.10 ELSE 9.30 END)
-          + DBMS_RANDOM.VALUE(-0.20, 0.21) - (t - 1) * 1.15, 2
-        );
-
-        INSERT INTO precio_combustible (
-          id_combustible, id_tipo_tarifa, precio_bs, vigente_desde, vigente_hasta
-        )
-        VALUES (
-          c, id_tar, tasa, ADD_MONTHS(ini, mes), ADD_MONTHS(ini, mes + 1)
-        )
-        RETURNING id_precio INTO id_precio;
-
-        clave := TO_CHAR(c) || ':' || TO_CHAR(id_tar) || ':' || TO_CHAR(mes + 6);
-        px(clave) := id_precio;
-        pu(clave) := tasa;
+        id_tar:=CASE t WHEN 1 THEN tarifa ELSE tarifa_ben END;
+        tasa:=CASE k WHEN 1 THEN 8.10 ELSE 9.30 END;
+        IF t=2 THEN tasa:=CASE k WHEN 1 THEN 3.74 ELSE 3.72 END; END IF;
+        INSERT INTO precio_combustible(id_combustible,id_tipo_tarifa,precio_bs,vigente_desde,vigente_hasta)
+        VALUES(c,id_tar,tasa,ADD_MONTHS(ini,mes),ADD_MONTHS(ini,mes+1)) RETURNING id_precio INTO id_precio;
+        clave:=TO_CHAR(c)||':'||TO_CHAR(id_tar)||':'||TO_CHAR(mes+6);
+        px(clave):=id_precio; pu(clave):=tasa;
       END LOOP;
     END LOOP;
   END LOOP;
 
-  -- Sortea dia y segundo. Luego ordena para calcular el saldo cronologico.
-  -- La fraccion de segundo evita empates sin fijar intervalos entre cargas.
-  SELECT instante BULK COLLECT INTO segs
-  FROM (
-    SELECT TRUNC(DBMS_RANDOM.VALUE(0, 183)) * 86400
-         + 21600 + TRUNC(DBMS_RANDOM.VALUE(0, 61200))
-         + LEVEL / 100000 AS instante
-    FROM dual CONNECT BY LEVEL <= 50000
-  )
-  ORDER BY instante;
+  -- Al menos una venta por estacion y dia; las restantes siguen demanda aleatoria.
+  SELECT instante,sede BULK COLLECT INTO segs,destinos FROM (
+    SELECT d*86400+CASE WHEN franja<0.35 THEN 21600+TRUNC(hora*14400)
+      WHEN franja<0.75 THEN 57600+TRUNC(hora*25200)
+      ELSE 36000+TRUNC(hora*21600) END+numero/100000 instante,sede
+    FROM(SELECT LEVEL numero,
+      CASE WHEN LEVEL<=183*20 THEN MOD(LEVEL-1,183) ELSE TRUNC(DBMS_RANDOM.VALUE(0,183)) END d,
+      CASE WHEN LEVEL<=183*20 THEN TRUNC((LEVEL-1)/183)+1 ELSE TRUNC(DBMS_RANDOM.VALUE(1,21)) END sede,
+      DBMS_RANDOM.VALUE franja,DBMS_RANDOM.VALUE hora FROM dual CONNECT BY LEVEL<=total)
+  ) ORDER BY instante;
 
   FOR i IN 1 .. segs.COUNT LOOP
     IF MOD(i,1000)=0 THEN DBMS_APPLICATION_INFO.SET_ACTION(TO_CHAR(i)||'/50000'); END IF;
-    segundos := segs(i);
-    dia := FLOOR(segundos / 86400);
-
-    WHILE cierre < dia LOOP
-      cerrar_dia(cierre);
-      cierre := cierre + 1;
-    END LOOP;
-
-    fh := CAST(ini AS TIMESTAMP) + NUMTODSINTERVAL(segundos, 'SECOND');
-    SELECT id_estacion INTO estacion_dia FROM estacion_servicio
-    WHERE codigo_anh='ANH-FICT-'||TO_CHAR(TRUNC(dia*20/183)+1,'FM000');
-    IF ultimo_turno<>estacion_dia THEN
-      INSERT INTO auditoria(id_usuario,tabla,operacion,id_registro,valor_anterior,valor_nuevo,fecha_hora)
-      VALUES(admin_id,'USUARIO_SISTEMA','UPDATE',TO_CHAR(operador),
-        CASE WHEN ultimo_turno=-1 THEN NULL ELSE 'ESTACION:'||TO_CHAR(ultimo_turno) END,
-        'ESTACION:'||TO_CHAR(estacion_dia),fh-NUMTODSINTERVAL(0.0000001,'SECOND'));
-      ultimo_turno:=estacion_dia;
-    END IF;
-
-
-    -- El titular se obtiene del vehiculo; no se generan personas nuevas.
-    intentos := 0;
+    segundos:=segs(i); dia:=FLOOR(segundos/86400); sede:=destinos(i);
+    WHILE cierre<dia LOOP cerrar_dia(cierre); cierre:=cierre+1; END LOOP;
+    fh:=CAST(ini AS TIMESTAMP)+NUMTODSINTERVAL(segundos,'SECOND');
+    turno_operador:=CASE WHEN EXTRACT(HOUR FROM fh)<14 THEN 1 ELSE 2 END;
+    operador:=operadores_sede(TO_CHAR(sedes(sede))||':'||turno_operador);
+    contador:=orden_vehiculo(TO_CHAR(sede)); orden_vehiculo(TO_CHAR(sede)):=contador+1;
+    intentos:=0;
     LOOP
-      idx := azar(1, vehs.COUNT);
-      clave := TO_CHAR(vehs(idx));
-
-      EXIT WHEN NOT ult_carga.EXISTS(clave);
-      EXIT WHEN segundos - ult_carga(clave) >= 43200;
-
-      intentos := intentos + 1;
-      exigir(intentos < 300, 'No se encontro un vehiculo disponible.');
-    END LOOP;
-    ult_carga(clave) := segundos;
-    c := combust(idx);
-
-    intentos := 0;
-    LOOP
-      b := azar(1, bocas.COUNT);
-
-      EXIT WHEN bcomb(b) = c AND bestaciones(b)=estacion_dia
-        AND pos_tanque.EXISTS(TO_CHAR(btanques(b)));
-
-      intentos := intentos + 1;
-      exigir(intentos < 3000, 'Falta un surtidor compatible.');
-    END LOOP;
-    j := pos_tanque(TO_CHAR(btanques(b)));
-
-    parte := DBMS_RANDOM.VALUE;
-    clave_bidon := TO_CHAR(personas(idx)) || ':' || TO_CHAR(c) || ':' || TO_CHAR(dia);
-
-    IF NOT bidon_diario.EXISTS(clave_bidon) THEN
-      bidon_diario(clave_bidon) := 0;
-    END IF;
-
-    es_bidon := parte < 0.004 AND bidon_diario(clave_bidon) < 2;
-    anomala := parte >= 0.004 AND parte < 0.014;
-    id_ben := NULL;
-    id_tar := tarifa;
-    clase := 'CARGA_VEHICULAR';
-    estado_tx := 'APROBADA';
-    despacho := 'DESPACHADA';
-
-    IF es_bidon THEN
-      litros := ROUND(DBMS_RANDOM.VALUE(3, 20), 2);
-      id_perm := permisos(TO_CHAR(personas(idx)) || ':' || TO_CHAR(c));
-      clase := 'COMPRA_BIDON';
-      bidones := bidones + 1;
-      bidon_diario(clave_bidon) := bidon_diario(clave_bidon) + 1;
-
-    ELSIF anomala THEN
-      litros := ROUND(caps(idx) + DBMS_RANDOM.VALUE(0.50, caps(idx) * 0.18 + 1), 2);
-      estado_tx := 'OBSERVADA';
-      despacho := 'NO_DESPACHADA';
-      retenidas := retenidas + 1;
-
-    ELSE
-      q := DBMS_RANDOM.VALUE;
-      IF q < 0.08 THEN
-        litros := caps(idx);
-        llenos := llenos + 1;
-      ELSIF q < 0.29 THEN
-        litros := ROUND(caps(idx) * DBMS_RANDOM.VALUE(0.79, 0.99), 2);
+      hogar:=sede;
+      IF contador<75 AND intentos=0 THEN
+        FOR candidato IN 0 .. 74 LOOP
+          idx:=sede+20*candidato;
+          EXIT WHEN NOT ult_carga.EXISTS(TO_CHAR(vehs(idx)));
+        END LOOP;
       ELSE
-        litros := ROUND(caps(idx) * DBMS_RANDOM.VALUE(0.08, 0.79), 2);
-        parciales := parciales + 1;
+        -- Una pequena fraccion visita otras sedes, incluso de otro departamento.
+        IF DBMS_RANDOM.VALUE<0.05 THEN hogar:=azar(1,20); END IF;
+        idx:=hogar+20*azar(0,74);
       END IF;
-
-      normales := normales + 1;
-
-      IF beneficio.EXISTS(TO_CHAR(vehs(idx))) THEN
-        id_ben := beneficio(TO_CHAR(vehs(idx)));
-        id_tar := tarifa_ben;
-      END IF;
+      clave:=TO_CHAR(vehs(idx));
+      EXIT WHEN NOT ult_carga.EXISTS(clave);
+      EXIT WHEN segundos-ult_carga(clave)>=43200
+        OR(segundos-ult_carga(clave)>=1800 AND DBMS_RANDOM.VALUE<0.03);
+      intentos:=intentos+1; exigir(intentos<3000,'No hay vehiculo disponible.');
+    END LOOP;
+    ult_carga(clave):=segundos; c:=combust(idx);
+    intentos:=0;
+    LOOP
+      b:=azar(1,bocas.COUNT);
+      EXIT WHEN bcomb(b)=c AND bestaciones(b)=sedes(sede);
+      intentos:=intentos+1; exigir(intentos<3000,'Falta surtidor compatible.');
+    END LOOP;
+    j:=pos_tanque(TO_CHAR(btanques(b)));
+    huella_ok:=CASE WHEN DBMS_RANDOM.VALUE<0.85 THEN 1 ELSE 0 END;
+    id_ben:=beneficio(TO_CHAR(vehs(idx)));
+    clase:='CARGA_VEHICULAR'; estado_tx:='APROBADA'; despacho:='DESPACHADA';
+    q:=DBMS_RANDOM.VALUE;
+    IF q<0.08 THEN litros:=caps(idx); llenos:=llenos+1;
+    ELSIF q<0.29 THEN litros:=ROUND(caps(idx)*DBMS_RANDOM.VALUE(0.79,0.99),2);
+    ELSE litros:=ROUND(caps(idx)*DBMS_RANDOM.VALUE(0.08,0.79),2); parciales:=parciales+1;
     END IF;
-
-    -- Solo los despachos afectan el inventario.
-    IF NOT anomala THEN
-      IF stock(j) - litros < capacidad(j) * 0.18 THEN
-        reponer(j, fh - NUMTODSINTERVAL(0.000001, 'SECOND'));
-      END IF;
-
-      exigir(stock(j) >= litros, 'Stock insuficiente para el despacho.');
-      stock(j) := ROUND(stock(j) - litros, 2);
-    END IF;
-
-    clave := TO_CHAR(c) || ':' || TO_CHAR(id_tar) || ':'
-             || TO_CHAR(EXTRACT(MONTH FROM fh));
-    precio := pu(clave);
-    id_precio := px(clave);
-
-    INSERT INTO transaccion (
-      id_combustible, id_surtidor, id_persona, id_usuario,
-      tipo_transaccion, fecha_hora, estado, estado_despacho
-    )
-    VALUES (
-      c, bocas(b), personas(idx), operadores(b),
-      clase, fh, estado_tx, despacho
-    )
+    normales:=normales+1;
+    limite_semana:=fn_cupo_semanal(vehs(idx),c);
+    semana_clave:=TO_CHAR(vehs(idx))||':'||TO_CHAR(TRUNC(CAST(fh AS DATE),'IW'),'YYYYMMDD');
+    IF NOT usado_semana.EXISTS(semana_clave) THEN usado_semana(semana_clave):=0; END IF;
+    litros_sub:=CASE WHEN huella_ok=1 THEN LEAST(litros,GREATEST(0,limite_semana-usado_semana(semana_clave))) ELSE 0 END;
+    litros_normal:=litros-litros_sub;
+    usado_semana(semana_clave):=usado_semana(semana_clave)+litros_sub;
+    IF stock(j)-litros<capacidad(j)*0.18 THEN reponer(j,fh-NUMTODSINTERVAL(0.000001,'SECOND')); END IF;
+    exigir(stock(j)>=litros,'Stock insuficiente.'); stock(j):=ROUND(stock(j)-litros,2);
+    INSERT INTO transaccion(id_combustible,id_surtidor,id_persona,id_usuario,tipo_transaccion,
+      fecha_hora,estado,estado_despacho,origen_registro,cobro_confirmado)
+    VALUES(c,bocas(b),personas(idx),operador,clase,fh,estado_tx,despacho,'HISTORICO',1)
     RETURNING id_transaccion INTO tx;
-
-    IF es_bidon THEN
-      INSERT INTO compra_bidon (
-        id_transaccion, id_permiso, nro_bidones, capacidad_bidon_lt
-      )
-      VALUES (tx, id_perm, 1, litros);
-    ELSE
-      INSERT INTO carga_vehicular (id_transaccion, id_vehiculo, id_beneficio)
-      VALUES (tx, vehs(idx), id_ben);
-    END IF;
-
-    INSERT INTO detalle_transaccion (
-      id_transaccion, id_combustible, id_tipo_tarifa, id_precio,
-      cantidad, precio_unitario_bs, monto_bs, id_regla
-    )
-    VALUES (
-      tx, c, id_tar, id_precio, litros, precio, ROUND(litros * precio, 2),
-      CASE WHEN estado_tx = 'OBSERVADA' THEN regla_cap END
-    );
-
-    IF anomala THEN
-      INSERT INTO alerta (
-        id_regla, id_transaccion, id_vehiculo, fecha, nivel, detalle, estado,
-        valor_observado, valor_umbral_aplicado, id_unidad_evaluacion,
-        clave_deteccion, origen_evidencia
-      )
-      SELECT regla_cap, tx, x.id_vehiculo, fh,
-             CASE WHEN d.cantidad<=x.capacidad_aplicada_lt*1.10 THEN 'BAJA'
-                  WHEN d.cantidad<=x.capacidad_aplicada_lt*1.25 THEN 'MEDIA'
-                  WHEN d.cantidad<=x.capacidad_aplicada_lt*1.50 THEN 'ALTA'
-                  ELSE 'CRITICA' END,
-             'H26: exceso registrado; no despachado', 'PENDIENTE',
-             d.cantidad, x.capacidad_aplicada_lt, litro,
-             'H26-CAP-' || TO_CHAR(tx), 'CALCULADA'
-      FROM carga_vehicular x
-      JOIN detalle_transaccion d ON d.id_transaccion = x.id_transaccion
-      WHERE x.id_transaccion = tx
-        AND d.cantidad > x.capacidad_aplicada_lt;
-
-      exigir(SQL%ROWCOUNT = 1, 'La alerta no coincide con la capacidad registrada.');
-      INSERT INTO alerta_operacion(id_alerta,id_transaccion)
-      SELECT id_alerta,tx FROM alerta WHERE clave_deteccion='H26-CAP-'||TO_CHAR(tx);
-    ELSIF NOT es_bidon THEN
-      evaluar_alertas_venta(tx,generadas);
-      alertas_motor:=alertas_motor+generadas;
-    END IF;
+    INSERT INTO carga_vehicular(id_transaccion,id_vehiculo,id_beneficio,huella_confirmada,cupo_semanal_aplicado)
+    VALUES(tx,vehs(idx),CASE WHEN litros_sub>0 THEN id_ben END,huella_ok,limite_semana);
+    FOR tramo IN 1 .. 2 LOOP
+      q:=CASE tramo WHEN 1 THEN litros_sub ELSE litros_normal END;
+      IF q>0 THEN
+        id_tar:=CASE tramo WHEN 1 THEN tarifa_ben ELSE tarifa END;
+        clave:=TO_CHAR(c)||':'||TO_CHAR(id_tar)||':'||TO_CHAR(EXTRACT(MONTH FROM fh));
+        precio:=pu(clave); id_precio:=px(clave);
+        INSERT INTO detalle_transaccion(id_transaccion,id_combustible,id_tipo_tarifa,id_precio,
+          cantidad,precio_unitario_bs,monto_bs)
+        VALUES(tx,c,id_tar,id_precio,q,precio,ROUND(q*precio,2));
+      END IF;
+    END LOOP;
+    evaluar_alertas_venta(tx,generadas); alertas_motor:=alertas_motor+generadas;
   END LOOP;
 
   WHILE cierre < 183 LOOP
@@ -581,14 +518,14 @@ BEGIN
   SELECT COUNT(*) INTO n
   FROM transaccion
   WHERE fecha_hora >= ini AND fecha_hora < fin;
-  exigir(n = total AND normales + retenidas + bidones = total,
+  exigir(n = total AND normales = total,
          'No cuadran las 50000 operaciones.');
 
   SELECT COUNT(DISTINCT TRUNC(CAST(fecha_hora AS DATE))) INTO n
   FROM transaccion;
   exigir(n = 183, 'Hay un dia sin operaciones.');
 
-  SELECT COUNT(*) INTO n
+  SELECT COUNT(DISTINCT t.id_transaccion) INTO n
   FROM transaccion t
   JOIN detalle_transaccion d ON d.id_transaccion = t.id_transaccion
   JOIN carga_vehicular x ON x.id_transaccion = t.id_transaccion
@@ -598,11 +535,9 @@ BEGIN
     AND t.estado_despacho = 'DESPACHADA'
     AND d.cantidad <= x.capacidad_aplicada_lt
     AND s.id_combustible = d.id_combustible
-    AND u.id_usuario=operador
-    AND s.id_estacion=(SELECT TO_NUMBER(SUBSTR(a.valor_nuevo,10)) FROM auditoria a
-      WHERE a.tabla='USUARIO_SISTEMA' AND a.id_registro=TO_CHAR(operador)
-       AND a.valor_nuevo LIKE 'ESTACION:%' AND a.fecha_hora<=t.fecha_hora
-      ORDER BY a.fecha_hora DESC FETCH FIRST 1 ROW ONLY)
+    AND u.username LIKE 'historico.op.%'
+    AND u.id_estacion=s.id_estacion
+    AND SUBSTR(u.username,-1)=CASE WHEN EXTRACT(HOUR FROM t.fecha_hora)<14 THEN '1' ELSE '2' END
     AND EXISTS (
       SELECT 1
       FROM registro_ruat rr
@@ -613,12 +548,6 @@ BEGIN
     );
   exigir(n = normales AND n >= 10000 AND llenos > 0 AND parciales > 0,
          'Cargas normales incompletas.');
-
-  SELECT COUNT(*) INTO n FROM alerta WHERE clave_deteccion LIKE 'H26-CAP-%';
-  exigir(n = retenidas AND n > 0, 'Faltan alertas de exceso.');
-
-  SELECT COUNT(*) INTO n FROM compra_bidon;
-  exigir(n = bidones AND n > 0, 'Faltan operaciones con bidon.');
 
   -- Saldo inicial + recepciones + ajustes - despachos = cierre.
   FOR i IN 1 .. tanques.COUNT LOOP
@@ -661,47 +590,18 @@ BEGIN
   );
 
   DBMS_OUTPUT.PUT_LINE('Alertas del motor PL/SQL: '||alertas_motor);
-  DBMS_OUTPUT.PUT_LINE('Cargas normales verificadas: ' || normales);
+  DBMS_OUTPUT.PUT_LINE('Ventas fisicas verificadas: ' || normales);
   DBMS_OUTPUT.PUT_LINE('Llenas: ' || llenos || '; parciales: ' || parciales);
   DBMS_OUTPUT.PUT_LINE(
-    'Bidones: ' || bidones || '; retenidas: ' || retenidas
-    || '; recepciones: ' || entregas
+    'Recepciones de combustible: ' || entregas
   );
 END;
 /
 
 SET CONSTRAINTS ALL IMMEDIATE;
 
-DECLARE
-  n NUMBER;
-  v_tablas SYS.ODCIVARCHAR2LIST := SYS.ODCIVARCHAR2LIST(
-    'UNIDAD_MEDIDA', 'ENTIDAD', 'MARCA', 'DEPARTAMENTO',
-    'TIPO_PERIODO', 'TIPO_REGLA', 'TIPO_TARIFA', 'TIPO_VEHICULO',
-    'TIPO_USO', 'ROL', 'PERSONA', 'MUNICIPIO', 'COMBUSTIBLE',
-    'ESTACION_SERVICIO', 'TANQUE', 'MEDICION_TANQUE',
-    'AJUSTE_INVENTARIO', 'SURTIDOR', 'FICHA_ADUANA', 'VEHICULO',
-    'VEHICULO_COMBUSTIBLE', 'REGISTRO_RUAT', 'REGISTRO_BENEFICIO',
-    'HUELLA_DIGITAL', 'USUARIO_SISTEMA', 'REGLA', 'REGLA_COMBUSTIBLE',
-    'TIPO_CAMBIO', 'PRECIO_COMBUSTIBLE', 'TRANSACCION',
-    'DETALLE_TRANSACCION', 'PERMISO_BIDON', 'RECEPCION_COMBUSTIBLE',
-    'REFERENCIA_CONSUMO', 'ALERTA', 'CARGA_VEHICULAR', 'COMPRA_BIDON',
-    'AUDITORIA', 'TIEMPO_VIAJE', 'HISTORIAL_ALERTA', 'VERSION_ESQUEMA', 'ALERTA_OPERACION'
-  );
-BEGIN
-  FOR i IN 1 .. v_tablas.COUNT LOOP
-    EXECUTE IMMEDIATE
-      'SELECT COUNT(*) FROM ' || v_tablas(i) || ' WHERE ROWNUM = 1'
-      INTO n;
-
-    IF n = 0 THEN
-      RAISE_APPLICATION_ERROR(-20701, 'Tabla sin filas: ' || v_tablas(i));
-    END IF;
-  END LOOP;
-
-  DBMS_OUTPUT.PUT_LINE('Cobertura verificada: ' || v_tablas.COUNT || ' tablas con filas.');
-END;
-/
-
+-- Verificar tambien distribucion y operadores ANTES de confirmar las 50000 filas.
+@@verificar_lote.sql
 COMMIT;
 BEGIN DBMS_APPLICATION_INFO.SET_MODULE(NULL,NULL); END;
 /
@@ -709,7 +609,7 @@ PROMPT HISTORIAL H26 CONFIRMADO
 
 SELECT TO_CHAR(t.fecha_hora, 'YYYY-MM') AS mes,
        c.nombre AS combustible,
-       COUNT(*) AS operaciones,
+       COUNT(DISTINCT t.id_transaccion) AS operaciones,
        COUNT(DISTINCT d.cantidad) AS volumenes_distintos,
        SUM(CASE WHEN t.estado_despacho = 'DESPACHADA'
                 THEN d.cantidad ELSE 0 END) AS litros_despachados

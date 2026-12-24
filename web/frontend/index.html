@@ -266,13 +266,14 @@
               <form id="registro">
                 <fieldset id="campos-despacho" class="fields campos-despacho" disabled>
                   <label>Surtidor <select name="oferta" id="oferta" required><option value="">Busca un vehículo</option></select></label>
+                  <label><input type="checkbox" id="huella-confirmada" name="huella_confirmada"> Confirmo huella del titular (simulada; sin marcar: tarifa internacional)</label>
                   <label>Cantidad <small id="unidad-oferta"></small><input name="cantidad" type="number" min="0.01" max="99999999.99" step="0.01" required></label>
                 </fieldset>
                 <label>Fecha y hora (Bolivia) <input id="fecha-despacho" value="Automática al guardar" readonly></label>
                 <p id="monto-despacho" role="status"></p>
                 <ul id="tramos-despacho" hidden></ul>
                 <p id="alerta-capacidad" class="error" role="alert"></p>
-                <button class="primary" type="submit" disabled>Registrar despacho</button>
+                <button class="primary" type="submit" disabled>Confirmar cobro y registrar venta</button>
                 <button id="actualizar-cobro" type="button">Actualizar cobro</button>
               </form>
               <p id="resultado-despacho" class="despacho-resultado" role="status"></p>

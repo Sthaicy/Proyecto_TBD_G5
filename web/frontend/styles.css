@@ -310,3 +310,5 @@ tbody tr:hover, tbody tr:focus-within { background: #E8F2FA; }
   .contexto { flex-basis: 100%; }
   .top .sign-out { margin-left: auto; }
 }
+
+#campos-despacho input[type="checkbox"] { width: auto; margin-right: .4rem; }

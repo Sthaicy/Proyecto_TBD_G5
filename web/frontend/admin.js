@@ -612,7 +612,7 @@ async function editarAdmin(id, fila, versionar = false) {
     campo('accion', 'select', fila?.accion ?? 'GENERAR_ALERTA', { lista: ['GENERAR_ALERTA', 'COBRAR_EXCEDENTE'] });
     const ayuda = document.createElement('p');
     ayuda.className = 'muted';
-    ayuda.textContent = 'Alertas: GENERAR_ALERTA conserva la venta y notifica. Volumen: litros; frecuencia/estaciones/vehículos: conteo; capacidad: porcentaje (200 = doble); consumo esperado: porcentaje adicional (50 = +50%); geolocalización: factor del tiempo mínimo (1 = 100%). Selecciona período para reglas temporales. CUPO_SUBVENCIONADO usa COBRAR_EXCEDENTE.';
+    ayuda.textContent = 'Alertas: GENERAR_ALERTA conserva la venta y notifica. Volumen: litros; frecuencia/estaciones/vehículos: conteo; capacidad: porcentaje (200 = doble); consumo esperado: porcentaje adicional (50 = +50%); geolocalización: factor del tiempo mínimo (1 = 100%). Selecciona período para reglas temporales. CUPO_SUBVENCIONADO usa COBRAR_EXCEDENTE y período de 7 días; si no hay regla particular se aplica el cupo por tipo y cilindrada.';
     grid.append(ayuda);
     const politicas = {
       CAPACIDAD_TANQUE: ['Porcentaje de capacidad por carga', 'Ejemplo: 80 alerta por encima del 80%. Superar el 100% se bloquea antes de despachar.', false],

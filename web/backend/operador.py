@@ -218,6 +218,10 @@ def router(user, allowed):
                 cur.execute('''INSERT INTO registro_ruat(id_persona,id_vehiculo,nro_inscripcion,fecha_inicio)
                     VALUES(:persona,:vehiculo,:inscripcion,CURRENT_DATE)''',
                     persona=persona, vehiculo=vehiculo, inscripcion=data.inscripcion)
+                cur.execute('''MERGE INTO huella_digital h USING(SELECT :persona id_persona FROM dual) x
+                    ON(h.id_persona=x.id_persona) WHEN NOT MATCHED THEN
+                    INSERT(id_persona,plantilla_hash,fecha_registro,estado)
+                    VALUES(x.id_persona,'SIM-'||RAWTOHEX(SYS_GUID()),CURRENT_DATE,'ACTIVA')''',persona=persona)
             auditar(conn, account, 'VEHICULO', 'INSERT', vehiculo,
                     f'Alta operativa de placa {placa} por {account["usuario"]}')
             conn.commit()

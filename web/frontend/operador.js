@@ -5,11 +5,12 @@ const formatoPrecio = new Intl.NumberFormat('es-BO', { minimumFractionDigits: 2,
 let vehiculoDespacho, ofertasDespacho = [], sugerenciaTimer, solicitudDespacho = 0, solicitudSugerencias = 0;
 let guardandoDespacho = false;
 let solicitudAlta = 0;
+let totalCotizado = 0;
 let solicitudCotizacion = 0, timerCotizacion, cotizacionDespacho;
 const pendientesDespachoStorage = 'fuel-pending-dispatches-v1';
 
 function huellaDespacho(cobro) {
-  return `${usuarioActivo.id}:${cobro.vehiculo}:${cobro.surtidor}:${Number(cobro.cantidad).toFixed(2)}`;
+  return `${usuarioActivo.id}:${cobro.vehiculo}:${cobro.surtidor}:${Number(cobro.cantidad).toFixed(2)}:${Boolean(cobro.huella_confirmada)}`;
 }
 
 function leerPendientesDespacho() {
@@ -164,7 +165,7 @@ function actualizarMonto() {
   tramos.replaceChildren();
   if (!vehiculoDespacho || !oferta || !input.validity.valid || guardandoDespacho || el('campos-despacho').disabled) return;
   const sesion = usuarioActivo;
-  const body = { vehiculo: vehiculoDespacho.id, surtidor: oferta.surtidor, cantidad: input.value };
+  const body = { vehiculo: vehiculoDespacho.id, surtidor: oferta.surtidor, cantidad: input.value, huella_confirmada: el('huella-confirmada').checked };
   monto.textContent = 'Calculando el cobro…';
   timerCotizacion = setTimeout(async () => {
     const vigente = () => sesion === usuarioActivo && solicitud === solicitudCotizacion;
@@ -173,6 +174,7 @@ function actualizarMonto() {
         signal: AbortSignal.timeout(20000) });
       if (!vigente()) return;
       cotizacionDespacho = { ...body, cotizacion: resultado.cotizacion };
+      totalCotizado = resultado.total_bs;
       monto.textContent = `Total a cobrar: ${formatoBs.format(resultado.total_bs)} Bs`;
       tramos.replaceChildren(...resultado.tramos.map(tramo => {
         const li = document.createElement('li');
@@ -182,7 +184,7 @@ function actualizarMonto() {
       }));
       if (resultado.limite_subvencionado !== null && resultado.limite_subvencionado !== undefined) {
         const cupo = document.createElement('li');
-        cupo.textContent = `Cupo subvencionado: ${formato.format(resultado.consumido_subvencionado)} L consumidos de ${formato.format(resultado.limite_subvencionado)} L; disponible ${formato.format(resultado.disponible_subvencionado)} L.`;
+        cupo.textContent = `Cupo semanal (lunes a domingo): ${formato.format(resultado.consumido_subvencionado)} L consumidos de ${formato.format(resultado.limite_subvencionado)} L; disponible ${formato.format(resultado.disponible_subvencionado)} L.`;
         tramos.append(cupo);
       }
       tramos.hidden = false;
@@ -197,6 +199,7 @@ async function registrarDespacho() {
   if (guardandoDespacho || !cotizacionDespacho || el('campos-despacho').disabled) return;
   const sesion = usuarioActivo;
   const cobro = cotizacionDespacho;
+  if (!window.confirm(`¿Confirmas haber cobrado ${formatoBs.format(totalCotizado)} Bs? Se registrará la venta y descontará el inventario.`)) return;
   let idempotencyKey;
   try {
     idempotencyKey = claveIdempotencia(cobro);
@@ -213,7 +216,7 @@ async function registrarDespacho() {
   try {
     const resultado = await api('cargas', {
       method: 'POST',
-      body: JSON.stringify({ ...cobro, idempotency_key: idempotencyKey }),
+      body: JSON.stringify({ ...cobro, cobro_confirmado: true, idempotency_key: idempotencyKey }),
     });
     if (sesion !== usuarioActivo) return;
     quitarClaveIdempotencia(cobro);
@@ -227,7 +230,7 @@ async function registrarDespacho() {
         : '';
     const tipos = (resultado.alertas || []).map(a => `${a.tipo} (${a.nivel})`).join(', ');
     const pendientes = (resultado.no_evaluables || []).map(a => `${a.tipo}: ${a.motivo}`).join(' · ');
-    estado.textContent = `Despacho ${resultado.id} guardado. ${capacidad} Total: ${formatoBs.format(resultado.monto_bs)} Bs. Alertas: ${resultado.alertas_generadas ?? 0}. `
+    estado.textContent = `Cobro confirmado por el operador. Venta ${resultado.id} guardada. ${capacidad} Total: ${formatoBs.format(resultado.monto_bs)} Bs. Alertas: ${resultado.alertas_generadas ?? 0}. `
       + (tipos ? `Detectadas: ${tipos}. ` : 'No se detectó exceso en las reglas evaluables; verifica su vigencia si esperabas una alerta. ')
       + (pendientes ? `Reglas sin evaluar: ${pendientes}` : '');
     el('registro').elements.cantidad.value = '';
@@ -403,6 +406,7 @@ function prepararOperador() {
   el('placa-despacho').oninput = sugerirPlacas;
   el('limpiar-despacho').onclick = () => { limpiarDespacho(); el('placa-despacho').focus(); };
   el('oferta').onchange = actualizarMonto;
+  el('huella-confirmada').onchange = actualizarMonto;
   el('registro').elements.cantidad.oninput = () => {
     el('fecha-despacho').value = 'Automática al guardar';
     el('resultado-despacho').textContent = '';

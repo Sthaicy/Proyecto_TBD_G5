@@ -1,8 +1,9 @@
 # Instalación final
 
-Esta guía sirve para una **instalación nueva**. La base actual de Azure ya está
-instalada: basta con iniciar la aplicación y verificar la conexión. No ejecutar
-el esquema inicial sobre ella ni eliminar su volumen.
+Esta guía sirve para una **instalación nueva del modelo V3**. Una base anterior de
+44 tablas necesita la migración externa y la recarga planificada antes de ejecutar
+esta versión de la aplicación. No ejecutar el esquema inicial sobre ella ni
+eliminar su volumen. La migración conserva las cuatro cuentas de acceso.
 
 ## 1. Preparar Oracle
 
@@ -55,7 +56,7 @@ Dentro de SQL*Plus:
 EXIT
 ```
 
-Instala las 44 tablas y sus controles, cuatro vistas de indicadores, el motor
+Instala las 43 tablas y sus controles, cuatro vistas de indicadores, el motor
 PL/SQL y los permisos. El orden interno es estructura → vistas → motor → permisos
 → verificación. Las tablas todavía están vacías; esto no declara listas las cuentas
 ni el historial. Oracle confirma DDL: un fallo no se revierte por completo con ROLLBACK.
@@ -96,10 +97,37 @@ verifica el lote antes de añadir los escenarios DEF. Requiere datos operativos
 vacíos y las cuatro cuentas; no es repetible sobre un historial existente. El
 preparador DEF sí evita duplicar sus registros, pero no reinicia ventas anteriores.
 
+Los 1.000 usuarios del conjunto son titulares/compradores en `persona`, no cuentas
+de autenticación. El historial usa además 40 operadores con sede fija y dos turnos
+por estación, registrados en el modelo existente y deshabilitados para iniciar
+sesión. Las cuatro cuentas originales mantienen sus contraseñas. Cada estación
+debe tener despachos los 183 días y cada titular y vehículo debe participar.
+`Datos_Oficiales/verificar_lote.sql` comprueba esas condiciones antes de confirmar
+el historial y vuelve a ejecutarse al terminar la carga. Las 50.000 operaciones son ventas vehiculares despachadas con uno o dos tramos
+de precio; el total despachado descuenta inventario. Las referencias de consumo y los tiempos
+entre centros municipales son aproximaciones sintéticas, no parámetros oficiales.
+
+Para generar solamente el lote se ejecuta `Datos_Oficiales/cargar_todo.sql`;
+los scripts `sql/demo/` son opcionales y no participan en su generación.
+
 No se importa todavía el antecedente de trayecto: hacerlo justo antes del caso
 geográfico mediante `sql/demo/preparar_trayectos.sql`.
 
-## 6. Probar la web
+## 6. Cuentas por estación
+
+En la VM, con dependencias del backend instaladas, ejecutar desde el proyecto:
+
+```bash
+source .venv/bin/activate
+python -m web.backend.crear_operadores_estaciones --dsn 127.0.0.1:1522/FREEPDB1
+```
+
+Solicita credenciales del propietario Oracle y una contraseña web común de prueba.
+Crea `operador.est.001` hasta `operador.est.020`, vinculadas a las personas del
+primer operario de cada sede. Repetirlo no cambia claves ni duplica cuentas.
+El historial conserva a sus actores originales. No se crean usuarios de Oracle.
+
+## 7. Probar la web
 
 ```bash
 python -m web.run check

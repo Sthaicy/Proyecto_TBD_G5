@@ -10,6 +10,9 @@ from . import db
 CONTEXTO = """SELECT s.id_combustible combustible,rr.id_persona persona,
     CASE WHEN um.simbolo='L' THEN vc.capacidad_lt END capacidad,um.simbolo unidad,
     f.id_tipo_vehiculo categoria,v.id_tipo_uso uso,m.id_departamento departamento,m.zona,
+    fn_cupo_semanal(v.id_vehiculo,s.id_combustible) limite_perfil,
+    (SELECT MAX(h.id_huella) FROM huella_digital h WHERE h.id_persona=rr.id_persona
+     AND h.estado='ACTIVA' AND h.fecha_registro<=CURRENT_DATE) huella_id,
     (SELECT MAX(b.id_beneficio) FROM registro_beneficio b WHERE b.id_registro_ruat=rr.id_registro_ruat
         AND b.estado='HABILITADO' AND b.fecha_inicio<=CURRENT_DATE
         AND (b.fecha_fin IS NULL OR b.fecha_fin>CURRENT_DATE)) beneficio
@@ -51,7 +54,7 @@ CONSUMIDO = """SELECT NVL(SUM(d.cantidad),0) cantidad
     JOIN tipo_tarifa tt ON tt.id_tipo_tarifa=d.id_tipo_tarifa
     WHERE cv.id_vehiculo=:vehiculo AND t.estado_despacho='DESPACHADA'
       AND d.id_combustible=:combustible AND tt.codigo='SUBVENCIONADO'
-      AND t.fecha_hora>=TRUNC(LOCALTIMESTAMP)-NUMTODSINTERVAL(:dias-1,'DAY')
+      AND t.fecha_hora>=TRUNC(CAST(LOCALTIMESTAMP AS DATE),'IW')
       AND t.fecha_hora<=LOCALTIMESTAMP"""
 
 
@@ -69,16 +72,19 @@ def cotizar(conn, data, estacion):
     limite_subvencionado = None
     consumido_subvencionado = Decimal(0)
     disponible_subvencionado = Decimal(0)
-    if ctx['beneficio'] and ctx['unidad'] == 'L':
+    ctx['huella_valida'] = bool(getattr(data, 'huella_confirmada', False) and ctx.get('huella_id'))
+    if ctx['unidad'] == 'L':
         cupos = db.rows(conn, CUPOS, **{clave: ctx[clave] for clave in ('categoria', 'uso', 'departamento', 'zona', 'combustible')})
-        if len(cupos) != 1:
+        if len(cupos) > 1:
             raise HTTPException(409, 'El vehículo tiene beneficio vigente. Se requiere un único cupo subvencionado aplicable.')
-        cupo = cupos[0]
-        consumo = db.rows(conn, CONSUMIDO, vehiculo=data.vehiculo, combustible=ctx['combustible'], dias=cupo['dias'])[0]
+        cupo = cupos[0] if cupos else {'id': None, 'limite': ctx['limite_perfil'], 'dias': 7}
+        if cupo['dias'] != 7:
+            raise HTTPException(409, 'El cupo debe configurarse para una semana de siete días.')
+        consumo = db.rows(conn, CONSUMIDO, vehiculo=data.vehiculo, combustible=ctx['combustible'])[0]
         limite_subvencionado = Decimal(str(cupo['limite']))
         consumido_subvencionado = Decimal(str(consumo['cantidad']))
         disponible_subvencionado = max(Decimal(0), limite_subvencionado - consumido_subvencionado)
-        subsidio = min(data.cantidad, disponible_subvencionado)
+        subsidio = min(data.cantidad, disponible_subvencionado) if ctx['huella_valida'] else Decimal(0)
         id_regla = cupo['id']
 
     precios = db.rows(conn, PRECIOS, combustible=ctx['combustible'])
@@ -97,10 +103,11 @@ def cotizar(conn, data, estacion):
         tramos.append({'codigo': tarifa, 'precio': precio['id'], 'tarifa': precio['tarifa'],
                        'cantidad': cantidad, 'precio_bs': unitario, 'monto_bs': monto})
     total = sum(tramo['monto_bs'] for tramo in tramos)
-    datos = [data.vehiculo, data.surtidor, ctx['persona'], ctx['beneficio'], id_regla, tramos]
+    datos = [data.vehiculo, data.surtidor, ctx['persona'], ctx['beneficio'], ctx['huella_valida'], bool(getattr(data, 'huella_confirmada', False)), id_regla, tramos]
     huella = hashlib.sha256(json.dumps(datos, default=str, sort_keys=True).encode()).hexdigest()
     return ctx, {'unidad': ctx['unidad'], 'tramos': tramos, 'total_bs': total, 'cotizacion': huella,
                  'regla': id_regla,
+                 'huella_valida': ctx['huella_valida'], 'semana': 'Lunes a domingo (Bolivia)',
                  'limite_subvencionado': limite_subvencionado,
                  'consumido_subvencionado': consumido_subvencionado,
                  'disponible_subvencionado': disponible_subvencionado}

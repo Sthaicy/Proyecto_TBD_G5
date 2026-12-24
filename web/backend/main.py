@@ -99,6 +99,8 @@ class Login(BaseModel):
 class Carga(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
+    huella_confirmada: bool = False
+    cobro_confirmado: bool = False
     vehiculo: int = Field(gt=0)
     surtidor: int = Field(gt=0)
     precio: int | None = Field(default=None, gt=0)
@@ -139,7 +141,7 @@ IDEMPOTENT_SALE_SQL = '''SELECT t.id_transaccion,t.fecha_hora,t.idempotency_fing
 
 def huella_idempotencia(data, user_id):
     cantidad = format(data.cantidad.quantize(Decimal('0.01')), '.2f')
-    contenido = f'{user_id}|{data.vehiculo}|{data.surtidor}|{cantidad}'
+    contenido = f'{user_id}|{data.vehiculo}|{data.surtidor}|{cantidad}|{int(data.huella_confirmada)}|{int(data.cobro_confirmado)}'
     return hashlib.sha256(contenido.encode()).hexdigest()
 
 
@@ -151,7 +153,7 @@ def resumen_evaluacion(cursor, tx):
     alertas = [dict(tipo=r[0], nivel=r[1], observado=r[2], umbral=r[3]) for r in cursor.fetchall()]
     cursor.execute('''SELECT tr.codigo,ev.motivo FROM evaluacion_regla ev
         JOIN regla r ON r.id_regla=ev.id_regla JOIN tipo_regla tr ON tr.id_tipo_regla=r.id_tipo_regla
-        WHERE ev.id_transaccion=:tx ORDER BY ev.id_evaluacion''', tx=tx)
+        WHERE ev.id_transaccion=:tx AND ev.resultado='NO_EVALUABLE' ORDER BY ev.id_evaluacion''', tx=tx)
     no_evaluables = [dict(tipo=r[0], motivo=r[1]) for r in cursor.fetchall()]
     return dict(alertas=alertas, no_evaluables=no_evaluables)
 
@@ -504,6 +506,8 @@ def cotizacion_carga(data: Carga, account=Depends(user)):
 @app.post('/api/cargas', status_code=201)
 def registrar(data: Carga, account=Depends(user)):
     allowed(account, 'operador')
+    if not data.cobro_confirmado:
+        raise HTTPException(422, 'Confirma que el cobro fue realizado antes de registrar la venta.')
     usuario_id = account.get('id')
     if not isinstance(usuario_id, int):
         raise HTTPException(401, 'No se pudo identificar al operador autenticado.')
@@ -570,8 +574,9 @@ def registrar(data: Carga, account=Depends(user)):
             tx = int(out.getvalue()[0])
             fecha_registrada = fecha.getvalue()[0]
             beneficio = ctx['beneficio'] if any(t['codigo']=='SUBVENCIONADO' for t in resultado['tramos']) else None
-            cur.execute('''INSERT INTO carga_vehicular(id_transaccion,id_vehiculo,id_beneficio)
-                VALUES(:tx,:vehiculo,:beneficio)''', tx=tx, vehiculo=data.vehiculo, beneficio=beneficio)
+            cur.execute('''INSERT INTO carga_vehicular(id_transaccion,id_vehiculo,id_beneficio,huella_confirmada,cupo_semanal_aplicado)
+                VALUES(:tx,:vehiculo,:beneficio,:huella,:cupo)''', tx=tx, vehiculo=data.vehiculo, beneficio=beneficio, huella=int(ctx.get('huella_valida',False)),
+                cupo=resultado.get('limite_subvencionado') or ctx.get('limite_perfil',0))
             for tramo in resultado['tramos']:
                 cur.execute('''INSERT INTO detalle_transaccion(id_transaccion,id_combustible,id_tipo_tarifa,id_precio,
                     id_regla,cantidad,precio_unitario_bs,monto_bs)
@@ -590,7 +595,7 @@ def registrar(data: Carga, account=Depends(user)):
         conn.commit()  # Deferred subtype FKs are checked here. Never commit a partial load.
     return {'id': tx, 'monto_bs': resultado['total_bs'], 'fecha': fecha_registrada,
             'alertas_generadas': alertas_generadas, 'aceptado': True,
-            'estado_despacho': 'DESPACHADA', 'exceso_capacidad': exceso_capacidad,
+            'estado_despacho': 'DESPACHADA', 'cobro_confirmado': True, 'exceso_capacidad': exceso_capacidad,
             'alerta_capacidad': alerta_capacidad, **resumen}
 
 

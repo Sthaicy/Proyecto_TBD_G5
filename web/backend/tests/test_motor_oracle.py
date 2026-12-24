@@ -89,7 +89,7 @@ def clave_idempotencia(prefijo):
 
 
 def vender(client, vehiculo, surtidor, cantidad, clave):
-    data = {'vehiculo': vehiculo, 'surtidor': surtidor, 'cantidad': str(cantidad)}
+    data = {'vehiculo': vehiculo, 'cobro_confirmado': True, 'surtidor': surtidor, 'cantidad': str(cantidad)}
     quote = client.post('/api/cargas/cotizacion', headers=HEADERS, json=data)
     assert quote.status_code == 200, quote.text
     return client.post('/api/cargas', headers=HEADERS,
@@ -113,7 +113,7 @@ def test_flujo_administrador_tres_estaciones_y_auditor(oracle):
     for i,quantity in [(1,40),(2,40),(3,30)]:
         client=login(f'operador.motor.0{i}')
         surtidor=scalar(conn,"SELECT s.id_surtidor FROM surtidor s JOIN estacion_servicio e ON e.id_estacion=s.id_estacion WHERE e.codigo_anh=:code",code=f'DEMO-MOTOR-0{i}')
-        data={'vehiculo':veh,'surtidor':surtidor,'cantidad':str(quantity)}
+        data={'vehiculo':veh,'cobro_confirmado': True, 'surtidor':surtidor,'cantidad':str(quantity)}
         quote=client.post('/api/cargas/cotizacion',headers=HEADERS,json=data)
         assert quote.status_code==200,quote.text
         r=client.post('/api/cargas',headers=HEADERS,json={**data,'cotizacion':quote.json()['cotizacion'],'idempotency_key':secrets.token_hex(16)})
@@ -347,7 +347,7 @@ def test_concentracion_geografia_y_datos_futuros(oracle):
         client=login('operador.motor.01')
         veh=scalar(conn,"SELECT id_vehiculo FROM vehiculo WHERE placa='DEMO-M02'")
         pump=scalar(conn,"SELECT s.id_surtidor FROM surtidor s JOIN estacion_servicio e ON e.id_estacion=s.id_estacion WHERE e.codigo_anh='DEMO-MOTOR-01'")
-        data={'vehiculo':veh,'surtidor':pump,'cantidad':'10'}
+        data={'vehiculo':veh,'cobro_confirmado': True, 'surtidor':pump,'cantidad':'10'}
         quote=client.post('/api/cargas/cotizacion',headers=HEADERS,json=data)
         assert quote.status_code==200,quote.text
         sale=client.post('/api/cargas',headers=HEADERS,json={**data,'cotizacion':quote.json()['cotizacion'],'idempotency_key':secrets.token_hex(16)})

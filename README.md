@@ -6,8 +6,10 @@ Sthaicy Bustamante y Rogelio Cortez.
 ## Usar la instalación actual
 
 La base está en el contenedor Oracle de Azure y la aplicación puede ejecutarse
-localmente. La reorganización del repositorio no requiere reinstalar ni borrar la
-base, cambiar sus cuatro cuentas, sustituir el volumen o repetir demostraciones.
+localmente. Esta rama utiliza el modelo V3 (43 tablas): si Azure conserva las 44
+tablas anteriores, aplicar primero la migración externa y la recarga planificada,
+con respaldo. No ejecutar el instalador inicial sobre las tablas existentes.
+Se conservan las cuatro cuentas y el volumen Oracle.
 
 En una terminal, abrir el túnel:
 
@@ -34,14 +36,30 @@ que ya se configuraron. `.env` de la raíz configura Docker; no es la clave de a
 | `auditor.demo` | Consultar evidencias, revisar alertas y registrar su seguimiento. |
 | `analista.prueba` | Consultar indicadores y datos analíticos. |
 
+El comando `python -m web.backend.crear_operadores_estaciones --dsn 127.0.0.1:1522/FREEPDB1`
+crea las 20 cuentas `operador.est.001` a `operador.est.020` usando el primer operario
+histórico de cada sede. Solicita una contraseña de prueba común, no cambia claves
+existentes y no modifica las ventas. La distribución es 7 Cochabamba, 7 Santa Cruz
+y 6 La Paz. Cada cuenta opera y consulta únicamente su estación.
+
+El cupo subvencionado se renueva el lunes a las 00:00 de Bolivia y se comparte
+entre estaciones. Se calcula en `sql/06_cupo_semanal.sql`: público 5 tanques,
+carga 4, motos 2, particulares 1.5/2/2.5 según cilindrada. Sin confirmación manual
+de huella simulada se cobra todo internacional; con confirmación, el excedente
+se cobra internacional. El operador confirma el cobro antes de guardar.
+El conjunto sintético asigna como máximo dos vehículos por titular; no se impone
+ese límite como restricción de la aplicación. Todos los precios y puntos son de prueba.
+
 ## Archivos definitivos
 
 | Ubicación | Contenido |
 |---|---|
-| `sql/01_schema.sql` | Modelo completo: 44 tablas, índices, restricciones y triggers de integridad. Solo para esquema vacío. |
+| `sql/01_schema.sql` | Modelo completo: 43 tablas, índices, restricciones y triggers de integridad. Solo para esquema vacío. |
 | `sql/02_logica_negocio.sql` | PL/SQL: reglas, evaluación, generación e historial de alertas, estado de cuentas y bloqueo de stock. |
 | `sql/03_permisos_web.sql` | Contrato de permisos del backend, con roles técnicos si ya están instalados. |
 | `sql/04_indicadores_estaciones.sql` | Vistas de balance, conciliación, despachos y movimientos. |
+| `sql/06_cupo_semanal.sql` | Función compartida para calcular el cupo semanal por perfil. |
+| `sql/05_contexto_historico.sql` | Captura histórica, protección de versiones y vigencias de trayectos. |
 | `sql/instalar_sistema.sql` | Entrada de instalación desde cero, con FUEL_APP/FUEL_WEB ya creados. |
 | `sql/verificar_sistema.sql` | Verificación de estructura, objetos, restricciones y permisos de indicadores. |
 | `Datos_Oficiales/` | Generador ordenado del historial sintético y comprobación del lote. |
@@ -66,7 +84,14 @@ y genera el historial con sus alertas. La preparación de los escenarios está
 separada para no consumir antes de tiempo la ventana geográfica de la defensa.
 
 El generador produce 1.000 titulares, 1.500 vehículos, 20 estaciones y 50.000
-operaciones de junio a noviembre de 2026. Son datos de laboratorio; los escenarios
+operaciones de junio a noviembre de 2026. Las 20 estaciones despachan durante los
+183 días; cada una tiene dos operadores históricos con sede fija y turnos simulados.
+Los 1.000 titulares participan en operaciones y no reciben cuentas web. Las 40
+identidades de operadores históricos quedan inactivas, sin credenciales utilizables;
+las cuatro cuentas de acceso se conservan. No se agrega una tabla de operadores:
+se reutilizan `usuario_sistema`, `rol`, `persona` y la estación asignada.
+Las alertas de ventas se calculan con PL/SQL, no se insertan manualmente.
+Son datos de laboratorio; los escenarios
 añaden otros registros identificados. Recrear ese lote **no recupera las ventas,
 reglas o revisiones introducidas después en Azure**. Para recuperar exactamente
 el estado de esa base se necesita su respaldo y una restauración verificada.

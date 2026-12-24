@@ -260,29 +260,29 @@ INSERT INTO combustible (
 
 INSERT INTO estacion_servicio (
     id_estacion, id_municipio, codigo_anh, nombre,
-    direccion, latitud, longitud, estado
+    direccion, latitud, longitud, estado, origen_ubicacion,fuente_ubicacion,fecha_ubicacion
 ) VALUES (
     1, 1, 'ANH-FICT-001', 'Estacion Central Cochabamba',
     'Av. Blanco Galindo km 2',
-    -17.394000, -66.178000, 'ACTIVA'
+    -17.394000, -66.178000, 'ACTIVA', 'APROXIMADA','Fixture geografico de laboratorio',DATE '2026-05-31'
 );
 
 INSERT INTO estacion_servicio (
     id_estacion, id_municipio, codigo_anh, nombre,
-    direccion, latitud, longitud, estado
+    direccion, latitud, longitud, estado, origen_ubicacion,fuente_ubicacion,fecha_ubicacion
 ) VALUES (
     2, 2, 'ANH-FICT-002', 'Estacion Quillacollo',
     'Av. Blanco Galindo km 11',
-    -17.392500, -66.276000, 'ACTIVA'
+    -17.392500, -66.276000, 'ACTIVA', 'APROXIMADA','Fixture geografico de laboratorio',DATE '2026-05-31'
 );
 
 INSERT INTO estacion_servicio (
     id_estacion, id_municipio, codigo_anh, nombre,
-    direccion, latitud, longitud, estado
+    direccion, latitud, longitud, estado, origen_ubicacion,fuente_ubicacion,fecha_ubicacion
 ) VALUES (
     3, 3, 'ANH-FICT-003', 'Estacion Sacaba',
     'Av. Villazon km 8',
-    -17.403000, -66.043000, 'ACTIVA'
+    -17.403000, -66.043000, 'ACTIVA', 'APROXIMADA','Fixture geografico de laboratorio',DATE '2026-05-31'
 );
 
 

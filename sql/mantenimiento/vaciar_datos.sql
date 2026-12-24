@@ -24,11 +24,16 @@ BEGIN
  EXECUTE IMMEDIATE 'ALTER TRIGGER trg_hist_alerta_inmutable DISABLE'; v_desactivado:=TRUE;
  EXECUTE IMMEDIATE 'SET CONSTRAINTS ALL DEFERRED';
  borrar('evaluacion_regla'); borrar('historial_alerta'); borrar('alerta_operacion'); borrar('alerta');
- borrar('detalle_transaccion'); borrar('compra_bidon'); borrar('carga_vehicular'); borrar('transaccion');
+ SELECT COUNT(*) INTO n FROM user_tables WHERE table_name='REFERENCIA_TRAYECTO';
+ IF n=1 THEN borrar('referencia_trayecto'); END IF;
+ borrar('detalle_transaccion'); borrar('carga_vehicular'); borrar('transaccion');
  borrar('recepcion_combustible'); borrar('ajuste_inventario'); borrar('medicion_tanque');
- borrar('permiso_bidon'); borrar('registro_beneficio'); borrar('registro_ruat'); borrar('huella_digital');
+ borrar('registro_beneficio'); borrar('registro_ruat'); borrar('huella_digital');
  borrar('vehiculo_combustible'); borrar('vehiculo'); borrar('ficha_aduana'); borrar('auditoria');
  borrar('regla_combustible'); borrar('regla'); borrar('referencia_consumo'); borrar('precio_combustible'); borrar('tipo_cambio');
+ -- Conservar eventos de acceso y sus usernames al retirar cuentas adicionales del lote.
+ UPDATE auth_access_log SET id_usuario=NULL WHERE id_usuario IN
+  (SELECT id_usuario FROM usuario_sistema WHERE username NOT IN ('admin.prueba','analista.prueba','auditor.demo','operador.cbba'));
  DELETE FROM usuario_sistema WHERE username NOT IN ('admin.prueba','analista.prueba','auditor.demo','operador.cbba');
  UPDATE usuario_sistema SET id_estacion=NULL,fecha_creacion=LEAST(fecha_creacion,DATE '2026-05-25');
  borrar('surtidor'); borrar('tanque'); borrar('estacion_servicio'); borrar('tiempo_viaje'); borrar('municipio'); borrar('departamento');

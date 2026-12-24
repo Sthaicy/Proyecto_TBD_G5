@@ -313,7 +313,8 @@ def registrar_rutas(api, admin):
             if id_regla is not None:
                 registros = db.rows(conn, '''SELECT r.id_tipo_uso uso,r.id_departamento departamento,r.zona,r.version_num,
                     (SELECT COUNT(*) FROM regla_combustible x WHERE x.id_regla=r.id_regla) combustibles,
-                    (SELECT COUNT(*) FROM alerta a WHERE a.id_regla=r.id_regla) alertas
+                    ((SELECT COUNT(*) FROM alerta a WHERE a.id_regla=r.id_regla)+
+                     (SELECT COUNT(*) FROM evaluacion_regla ev WHERE ev.id_regla=r.id_regla)) alertas
                     FROM regla r WHERE r.id_regla=:id FOR UPDATE OF r.estado''', id=id_regla)
                 if not registros:
                     raise HTTPException(404, 'Regla no encontrada.')
@@ -321,7 +322,7 @@ def registrar_rutas(api, admin):
                 alcance = {clave: getattr(data, clave) if clave in data.model_fields_set else original[clave]
                            for clave in alcance}
                 if original['alertas'] and not data.versionar:
-                    raise HTTPException(409, 'Esta regla ya tiene alertas. Usa Nueva versión para conservar el historial.')
+                    raise HTTPException(409, 'Esta regla ya tiene evaluaciones. Usa Nueva versión para conservar el historial.')
             conservar_combustibles = original is not None and original['combustibles'] > 1
             if conservar_combustibles and data.combustible:
                 raise HTTPException(422, 'Conserva los combustibles asociados a esta regla.')
@@ -369,8 +370,9 @@ def registrar_rutas(api, admin):
             else:
                 cambio = guardar(conn, '''UPDATE regla SET id_tipo_regla=:tipo,id_tipo_periodo=:periodo,
                     id_tipo_vehiculo=:categoria,valor_limite=:umbral,tipo_limite=:limite,accion=:accion,
-                    descripcion=:descripcion,vigente_desde=:desde,vigente_hasta=:hasta,estado=:estado
-                    WHERE id_regla=:id''', **valores, id=id_regla)
+                    descripcion=:descripcion,vigente_desde=:desde,vigente_hasta=:hasta,estado=:estado,
+                    id_tipo_uso=:uso,id_departamento=:departamento,zona=:zona
+                    WHERE id_regla=:id''', **valores, **alcance, id=id_regla)
                 if not cambio:
                     raise HTTPException(404, 'Regla no encontrada.')
                 if not conservar_combustibles:

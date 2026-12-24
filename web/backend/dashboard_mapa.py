@@ -36,7 +36,7 @@ def router(user, allowed):
                 MAX(CASE WHEN a.nivel IN ('ALTA','ALTO','CRITICA','CRITICO') THEN 1 ELSE 0 END) alta
                 FROM ubicadas u JOIN alerta a ON a.id_alerta=u.id_alerta WHERE {ACTIVAS}
                 GROUP BY u.id_estacion)
-                SELECT e.id_estacion id,e.nombre,e.codigo_anh codigo,e.estado,e.latitud,e.longitud,
+                SELECT e.id_estacion id,e.nombre,e.codigo_anh codigo,e.estado,e.latitud,e.longitud,e.origen_ubicacion,e.fuente_ubicacion,
                 m.nombre municipio,m.latitud latitud_municipio,m.longitud longitud_municipio,
                 d.nombre departamento,NVL(r.alertas,0) alertas,
                 NVL(r.observados,0) observados,NVL(r.alta,0) alta
