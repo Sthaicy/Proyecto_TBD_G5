@@ -312,3 +312,21 @@ tbody tr:hover, tbody tr:focus-within { background: #E8F2FA; }
 }
 
 #campos-despacho input[type="checkbox"] { width: auto; margin-right: .4rem; }
+
+/* Resumen del cobro y cupo del vehículo. */
+.cobro-resumen { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 18px 0 0; }
+.cobro-resumen[hidden] { display: none; }
+.cobro-tarjeta { display: flex; flex-direction: column; gap: 6px; padding: 16px; border: 1px solid #cbd8e2; border-radius: 10px; background: #f5f9fc; }
+.cobro-tarjeta > span { font-size: .85rem; color: #476178; }
+.cobro-tarjeta > strong { font-size: 1.35rem; color: #153f52; }
+.cobro-tarjeta small { color: #526779; }
+.cupo-resumen { grid-column: 1 / -1; }
+.cupo-resumen h3 { margin: 10px 0; font-size: 1rem; }
+.cupo-tarjetas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.cupo-tarjetas .cobro-tarjeta { padding: 12px; }
+.cupo-disponible { border-color: #94bfaf; background: #eef8f2; }
+.cobro-total:empty { display: none; }
+.cobro-total { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 18px; margin: 14px 0; background: #153f52; color: white; border-radius: 10px; }
+.cobro-total strong { font-size: 1.8rem; color: white; }
+.table-pagination { justify-content: flex-end; gap: 12px; flex-wrap: wrap; }
+@media (max-width: 600px) { .cupo-tarjetas, .cobro-resumen { grid-template-columns: 1fr; } .cobro-total strong { font-size: 1.4rem; } }

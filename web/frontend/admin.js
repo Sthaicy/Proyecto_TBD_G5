@@ -229,8 +229,6 @@ function prepararAdmin() {
         </div></form>
         <p id="nota-${id}" class="muted"></p>
         <p id="estado-${id}" role="status"></p><div id="lista-${id}"></div>
-        <div class="pagination"><button type="button" id="anterior-${id}">Anterior</button>
-        <span id="pagina-${id}" aria-live="polite"></span><button type="button" id="siguiente-${id}">Siguiente</button></div>
       </article>`;
     el('alertas').parentNode.append(section);
     const form = el('filtros-' + id);
@@ -243,10 +241,6 @@ function prepararAdmin() {
       if (vista) form.elements.vista.value = vista;
       return cargarAdmin(id, valoresFiltro(form), 0);
     });
-    for (const [boton, delta] of [['anterior', -paginaTamano], ['siguiente', paginaTamano]]) {
-      el(boton + '-' + id).onclick = () => ejecutar(() => cargarAdmin(id, estadosAdmin[id].consulta,
-        Math.max(0, estadosAdmin[id].offset + delta)));
-    }
     const acciones = form.querySelector('.filter-actions');
     if (['reglas', 'precios'].includes(id)) {
       const nuevo = { reglas: 'Crear regla', precios: 'Registrar precio' }[id];
@@ -307,9 +301,6 @@ function prepararInventario() {
       </div>
       <p id="estado-inventario" class="muted" role="status"></p>
       <div id="lista-inventario-movimientos"></div>
-      <div class="pagination"><button id="inventario-anterior" type="button">Anterior</button>
-        <span id="inventario-pagina" aria-live="polite"></span>
-        <button id="inventario-siguiente" type="button">Siguiente</button></div>
     </article>`;
   el('alertas').parentNode.append(section);
   const form = el('filtros-inventario');
@@ -321,10 +312,6 @@ function prepararInventario() {
   });
   el('actualizar-inventario').onclick = () => ejecutar(() => cargarInventario(estadoInventario.offset));
   el('nuevo-movimiento-inventario').onclick = () => ejecutar(() => registrarMovimientoInventario());
-  el('inventario-anterior').onclick = () => ejecutar(() =>
-    cargarInventario(Math.max(0, estadoInventario.offset - paginaTamano)));
-  el('inventario-siguiente').onclick = () => ejecutar(() =>
-    cargarInventario(estadoInventario.offset + paginaTamano));
 }
 
 function reiniciarInventario() {
@@ -335,9 +322,6 @@ function reiniciarInventario() {
   el('inventario-tanques').replaceChildren();
   el('lista-inventario-movimientos').replaceChildren();
   el('estado-inventario').textContent = '';
-  el('inventario-pagina').textContent = '';
-  el('inventario-anterior').disabled = true;
-  el('inventario-siguiente').disabled = true;
 }
 
 function cantidadInventario(cantidad, unidad) {
@@ -392,7 +376,7 @@ async function cargarInventario(offset = estadoInventario.offset) {
         : tipo === 'mediciones' ? [fila.unidad, fila.observacion] : [fila.unidad, fila.motivo, fila.actor]),
     ]), `No hay ${tiposInventario[tipo].toLowerCase()} registradas para mostrar.`,
     indice => abrirFicha(`${tiposInventario[tipo]} · ${registros[indice].id}`, registros[indice]));
-    paginacion('inventario-pagina', 'inventario-anterior', 'inventario-siguiente', offset, registros.length);
+    paginacion('lista-inventario-movimientos', offset, registros.length, delta => cargarInventario(offset + delta * paginaTamano));
     estado.textContent = `${registros.length} ${registros.length === 1 ? 'registro' : 'registros'} en esta página.`;
   } catch (error) {
     if (!vigente()) return;
@@ -511,7 +495,7 @@ async function cargarAdmin(id, consulta = estadosAdmin[id].consulta, offset = es
           ...(id === 'reglas'
             ? [botonAdmin('Nueva versión', () => ejecutar(() => editarAdmin(id, fila, true)))] : [])]);
     });
-    paginacion('pagina-' + id, 'anterior-' + id, 'siguiente-' + id, offset, filas.length);
+    paginacion('lista-' + id, offset, filas.length, delta => cargarAdmin(id, consulta, offset + delta * paginaTamano));
   } finally {
     if (solicitud === estado.solicitud && usuarioActivo === sesion) aviso.textContent = '';
   }

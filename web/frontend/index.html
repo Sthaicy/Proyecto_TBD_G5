@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Control de combustible</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=4">
   <link rel="stylesheet" href="charts.css">
   <link rel="stylesheet" href="leaflet/leaflet.css">
   <link rel="stylesheet" href="mapa.css">
   <script defer src="leaflet/leaflet.js"></script>
-  <script defer src="mapa.js?v=3"></script>
+  <script defer src="mapa.js?v=4"></script>
   <script defer src="charts.js"></script>
-  <script defer src="admin.js?v=9"></script>
-  <script defer src="operador.js?v=12"></script>
+  <script defer src="admin.js?v=10"></script>
+  <script defer src="operador.js?v=14"></script>
   <script defer src="indicadores-estaciones.js?v=2"></script>
-  <script defer src="app.js?v=13"></script>
+  <script defer src="app.js?v=15"></script>
 </head>
 <body>
   <main id="acceso" class="access">
@@ -78,7 +78,7 @@
           <div class="section-head">
             <h1 id="titulo-dashboard" tabindex="-1">Dashboard de abastecimiento</h1>
             <p id="resumen-perfil" class="muted"></p>
-            <p id="actualizacion-dashboard" class="muted" role="status">Actualización automática como máximo cada minuto.</p>
+            <p id="actualizacion-dashboard" class="muted" role="status"></p>
           </div>
           <div class="cards" id="totales"></div>
           <article class="card" aria-labelledby="ie-titulo">
@@ -101,7 +101,7 @@
                 <p class="muted">Se compara el saldo teórico con la lectura física en el mismo instante. Una medición antigua no representa el stock físico actual.</p><div id="ie-conciliacion"></div>
               </details>
               <h3>3. Días y horarios de mayor actividad · hasta 100 franjas</h3><div id="ie-actividad"></div>
-              <p class="muted">Adquisiciones y existencias de laboratorio. El saldo teórico no sustituye una medición física. El registro de ventas valida las existencias del tanque.</p>
+
             </div>
           </article>
           <article id="territorio" class="card territorio">
@@ -233,32 +233,7 @@
               </form>
               <p id="estado-despacho" class="muted" role="status"></p>
               <div id="ficha-despacho"></div>
-              <details id="alta-vehiculo-operador">
-                <summary>Registrar vehículo nuevo</summary>
-                <form id="form-alta-vehiculo">
-                  <div class="fields">
-                    <label>Placa <input name="placa" maxlength="20" minlength="2" required></label>
-                    <label>Marca <select name="marca" required></select></label>
-                    <label>Modelo <input name="modelo" maxlength="80" required></label>
-                    <label>Año <input name="anio" type="number" min="1886" max="9999" required></label>
-                    <label>Categoría <select name="categoria" required></select></label>
-                    <label>Tipo de uso <select name="uso" required></select></label>
-                    <label>Combustible <select name="combustible" required></select></label>
-                    <label>Capacidad del tanque (L) <input name="capacidad" type="number" min="0.01" max="9999.99" step="0.01" required></label>
-                    <label>Cilindrada (cc) <input name="cilindrada" type="number" min="1" max="999999"></label>
-                    <label>Número de chasis <input name="chasis" maxlength="30" required></label>
-                    <label>Número de motor <input name="motor" maxlength="30" required></label>
-                    <label>Color <input name="color" maxlength="30"></label>
-                    <label>CI del titular <input name="ci" maxlength="20" required></label>
-                    <label>Nombres <input name="nombres" maxlength="100" required></label>
-                    <label>Apellidos <input name="apellidos" maxlength="100" required></label>
-                    <label>Inscripción RUAT <input name="inscripcion" maxlength="30" required></label>
-                  </div>
-                  <p id="estado-alta-vehiculo" class="muted" role="status"></p>
-                  <button class="primary" type="submit" disabled>Guardar vehículo</button>
-                  <button id="recargar-alta-vehiculo" type="button">Actualizar opciones</button>
-                </form>
-              </details>
+
             </article>
             <article class="card">
               <h2>Confirmar despacho</h2>
@@ -266,12 +241,11 @@
               <form id="registro">
                 <fieldset id="campos-despacho" class="fields campos-despacho" disabled>
                   <label>Surtidor <select name="oferta" id="oferta" required><option value="">Busca un vehículo</option></select></label>
-                  <label><input type="checkbox" id="huella-confirmada" name="huella_confirmada"> Confirmo huella del titular (simulada; sin marcar: tarifa internacional)</label>
+                  <label><input type="checkbox" id="huella-confirmada" name="huella_confirmada"> Confirmo la huella del titular</label>
                   <label>Cantidad <small id="unidad-oferta"></small><input name="cantidad" type="number" min="0.01" max="99999999.99" step="0.01" required></label>
                 </fieldset>
-                <label>Fecha y hora (Bolivia) <input id="fecha-despacho" value="Automática al guardar" readonly></label>
-                <p id="monto-despacho" role="status"></p>
-                <ul id="tramos-despacho" hidden></ul>
+                <div id="tramos-despacho" class="cobro-resumen" hidden></div>
+                <div id="monto-despacho" class="cobro-total" role="status"></div>
                 <p id="alerta-capacidad" class="error" role="alert"></p>
                 <button class="primary" type="submit" disabled>Confirmar cobro y registrar venta</button>
                 <button id="actualizar-cobro" type="button">Actualizar cobro</button>
@@ -308,18 +282,13 @@
             </form>
             <p id="estado-busqueda" role="status"></p>
             <div id="lista-cargas"></div>
-            <div class="pagination">
-              <button id="anterior" type="button">Anterior</button>
-              <span id="pagina" aria-live="polite"></span>
-              <button id="siguiente" type="button">Siguiente</button>
-            </div>
           </article>
         </section>
 
         <section id="alertas" aria-labelledby="titulo-alertas" hidden>
           <div class="section-head">
             <h1 id="titulo-alertas" tabindex="-1">Alertas de abastecimiento</h1>
-            <p id="alcance-alertas" class="muted"></p><p id="actualizacion-alertas" class="muted" role="status">Actualización automática cada 5 segundos.</p>
+            <p id="alcance-alertas" class="muted"></p><p id="actualizacion-alertas" class="muted" role="status"></p>
           </div>
           <article class="card">
             <form id="filtros-alertas">
@@ -340,11 +309,9 @@
               </div>
             </form>
             <div id="lista-alertas"></div>
-            <div class="pagination"><button id="alertas-mas" type="button">Cargar más alertas</button></div>
             <h2>Reglas no evaluables</h2>
             <p class="muted">Resultados separados de las alertas: falta información para determinar si la regla se incumplió.</p>
             <div id="lista-no-evaluables"></div>
-            <div class="pagination"><button id="no-evaluables-mas" type="button">Cargar más resultados</button></div>
           </article>
           <dialog id="detalle" class="modal" aria-labelledby="titulo-alerta">
             <header class="modal-head">
@@ -368,7 +335,6 @@
             </form>
             <h3>Operaciones que originaron la alerta</h3>
             <div id="operaciones-alerta"></div>
-            <button type="button" id="mas-evidencia">Cargar más operaciones</button>
             <h3>Historial de la alerta</h3>
             <div id="historial"></div>
           </dialog>
@@ -386,11 +352,6 @@
             </form>
             <p id="estado-cuenta" role="status"></p>
             <div id="lista-directorio"></div>
-            <div class="pagination">
-              <button id="directorio-anterior" type="button">Anterior</button>
-              <span id="directorio-pagina" aria-live="polite"></span>
-              <button id="directorio-siguiente" type="button">Siguiente</button>
-            </div>
           </article>
         </section>
       </main>
@@ -403,5 +364,33 @@
     </header>
     <div id="contenido-fila"></div>
   </dialog>
+  <template id="plantilla-alta-vehiculo">
+              <details id="alta-vehiculo-admin">
+                <summary>Registrar vehículo nuevo</summary>
+                <form id="form-alta-vehiculo">
+                  <div class="fields">
+                    <label>Placa <input name="placa" maxlength="20" minlength="2" required></label>
+                    <label>Marca <select name="marca" required></select></label>
+                    <label>Modelo <input name="modelo" maxlength="80" required></label>
+                    <label>Año <input name="anio" type="number" min="1886" max="9999" required></label>
+                    <label>Categoría <select name="categoria" required></select></label>
+                    <label>Tipo de uso <select name="uso" required></select></label>
+                    <label>Combustible <select name="combustible" required></select></label>
+                    <label>Capacidad del tanque (L) <input name="capacidad" type="number" min="0.01" max="9999.99" step="0.01" required></label>
+                    <label>Cilindrada (cc) <input name="cilindrada" type="number" min="1" max="999999"></label>
+                    <label>Número de chasis <input name="chasis" maxlength="30" required></label>
+                    <label>Número de motor <input name="motor" maxlength="30" required></label>
+                    <label>Color <input name="color" maxlength="30"></label>
+                    <label>CI del titular <input name="ci" maxlength="20" required></label>
+                    <label>Nombres <input name="nombres" maxlength="100" required></label>
+                    <label>Apellidos <input name="apellidos" maxlength="100" required></label>
+                    <label>Inscripción RUAT <input name="inscripcion" maxlength="30" required></label>
+                  </div>
+                  <p id="estado-alta-vehiculo" class="muted" role="status"></p>
+                  <button class="primary" type="submit" disabled>Guardar vehículo</button>
+                  <button id="recargar-alta-vehiculo" type="button">Actualizar opciones</button>
+                </form>
+              </details>
+  </template>
 </body>
 </html>

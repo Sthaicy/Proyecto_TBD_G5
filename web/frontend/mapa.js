@@ -65,10 +65,7 @@ const territorio = (() => {
       }).addTo(puntos);
       const ayuda = document.createElement('span');
       ayuda.textContent = grupo.map(s => s.nombre + ' · ' + s.departamento + ' / ' + s.municipio +
-        ' · ' + s.alertas + ' alertas activas · ' + s.observados + ' surtidores con alerta').join('\n') +
-        '\n' + grupo.map(s => s.origen_ubicacion === 'SIMULADA' ? 'Ubicación simulada de laboratorio' :
-          !validas(s.latitud, s.longitud) ? 'Referencia municipal aproximada' :
-          s.origen_ubicacion === 'VERIFICADA' ? 'Ubicación verificada' : 'Ubicación aproximada').join(' · ');
+        ' · ' + s.alertas + ' alertas activas · ' + s.observados + ' surtidores con alerta').join('\n');
       ayuda.style.whiteSpace = 'pre-line';
       marca.bindTooltip(ayuda);
       if (grupo.length === 1) marca.on('click', () => seleccionar(e));
@@ -85,10 +82,7 @@ const territorio = (() => {
       }
       marca.on('mouseover', () => marca.setRadius(11)).on('mouseout', () => marca.setRadius(elegido ? 10 : 7));
     }
-    nodo('mapa-resumen').textContent = visibles.length + ' estaciones · ' +
-      visibles.filter(e => e.origen_ubicacion === 'SIMULADA').length + ' con ubicación simulada · ' +
-      visibles.filter(e => ubicacion(e) && !validas(e.latitud, e.longitud)).length + ' con ubicación municipal aproximada · ' +
-      visibles.filter(e => !ubicacion(e)).length + ' sin ubicación. Verde: sin alertas activas. Ámbar: otras activas. Rojo: altas o críticas.';
+    nodo('mapa-resumen').textContent = visibles.length + ' estaciones · Verde: sin alertas activas. Ámbar: otras activas. Rojo: altas o críticas.';
   }
 
   function seleccionar(e) {

@@ -95,15 +95,10 @@ function insignia(valor) {
   return badge;
 }
 
+const paginasTabla = new Map();
+
 function tabla(id, columnas, filas, vacio = 'Sin registros para mostrar.', abrir = null) {
   const destino = el(id);
-  if (!filas.length) {
-    const estado = document.createElement('p');
-    estado.className = 'empty';
-    estado.textContent = vacio;
-    destino.replaceChildren(estado);
-    return;
-  }
   const wrapper = document.createElement('div');
   wrapper.className = 'table-wrap';
   wrapper.tabIndex = 0;
@@ -113,10 +108,48 @@ function tabla(id, columnas, filas, vacio = 'Sin registros para mostrar.', abrir
   const body = table.createTBody();
   const ordenadas = filas.map((fila, indice) => ({ fila, indice }));
   const collation = new Intl.Collator('es-BO', { numeric: true, sensitivity: 'base' });
+  const tamano = 10;
+  const firma = String(filas[0]?.[0] instanceof Node ? filas[0][0].textContent : filas[0]?.[0]);
+  const anteriorEstado = paginasTabla.get(id);
+  let pagina = anteriorEstado?.firma === firma ? anteriorEstado.pagina : 0;
+  pagina = Math.min(pagina, Math.max(0, Math.floor((filas.length - 1) / tamano)));
+  const controles = document.createElement('nav');
+  controles.className = 'pagination table-pagination';
+  controles.setAttribute('aria-label', 'Páginas de la tabla');
+  const info = document.createElement('span'); info.setAttribute('aria-live', 'polite');
+  let navegando = false;
+  const cambiar = async delta => {
+    if (navegando) return;
+    const destinoPagina = pagina + delta;
+    if (destinoPagina >= 0 && destinoPagina * tamano < filas.length) {
+      pagina = destinoPagina; mostrar(); return;
+    }
+    const remoto = estadoTabla.remoto;
+    if (!remoto || !(delta > 0 ? remoto.siguiente : remoto.anterior)) return;
+    navegando = true; mostrar();
+    const sesion = usuarioActivo;
+    try {
+      await remoto.cargar(delta);
+      if (usuarioActivo !== sesion) return;
+      const nuevo = paginasTabla.get(id);
+      if (nuevo && nuevo !== estadoTabla) nuevo.ir(delta < 0 ? Infinity : remoto.acumulada ? pagina + 1 : 0);
+    } catch (error) { mensaje(error.message, true); }
+    finally { navegando = false; mostrar(); }
+  };
+  const anterior = botonAdmin('Anterior', () => cambiar(-1));
+  const siguiente = botonAdmin('Siguiente', () => cambiar(1));
+  controles.append(anterior, info, siguiente);
   let orden, ascendente;
   const mostrar = () => {
+    estadoTabla.pagina = pagina;
+    const remoto = estadoTabla.remoto;
+    anterior.disabled = navegando || (pagina === 0 && !remoto?.anterior);
+    siguiente.disabled = navegando || ((pagina + 1) * tamano >= filas.length && !remoto?.siguiente);
+    const inicio = (remoto?.acumulada ? 0 : remoto?.offset ?? 0) + pagina * tamano;
+    info.textContent = filas.length ? `Registros ${inicio + 1}–${inicio + Math.min(tamano, filas.length - pagina * tamano)}` : 'Sin registros';
+    controles.hidden = filas.length <= tamano && !remoto?.anterior && !remoto?.siguiente;
     body.replaceChildren();
-    for (const { fila, indice } of ordenadas) {
+    for (const { fila, indice } of ordenadas.slice(pagina * tamano, (pagina + 1) * tamano)) {
       const tr = body.insertRow();
       const abrirFila = () => {
         if (abrir) return abrir(indice);
@@ -161,6 +194,7 @@ function tabla(id, columnas, filas, vacio = 'Sin registros para mostrar.', abrir
             ? izquierda - derecha : collation.compare(texto(izquierda), texto(derecha));
           return (ascendente ? 1 : -1) * orden || a.indice - b.indice;
         });
+        pagina = 0;
         mostrar();
       });
       button.className = 'table-sort';
@@ -168,15 +202,23 @@ function tabla(id, columnas, filas, vacio = 'Sin registros para mostrar.', abrir
     }
     head.append(th);
   }
+  const estadoTabla = { pagina, firma, remoto: null, actualizar: mostrar,
+    ir: destino => { pagina = Math.max(0, Math.min(destino, Math.max(0, Math.floor((filas.length - 1) / tamano)))); mostrar(); } };
+  paginasTabla.set(id, estadoTabla);
   mostrar();
   wrapper.append(table);
-  destino.replaceChildren(wrapper);
+  if (!filas.length) {
+    const aviso = document.createElement('p'); aviso.className = 'empty'; aviso.textContent = vacio;
+    destino.replaceChildren(aviso, controles);
+  } else destino.replaceChildren(wrapper, controles);
 }
 
-function paginacion(pagina, anterior, siguiente, offset, cantidad) {
-  el(pagina).textContent = `Página ${offset / paginaTamano + 1}`;
-  el(anterior).disabled = offset === 0;
-  el(siguiente).disabled = cantidad < paginaTamano;
+function paginacion(id, offset, cantidad, cargar, acumulada = false) {
+  const estado = paginasTabla.get(id);
+  if (!estado) return;
+  estado.remoto = { offset, anterior: !acumulada && offset > 0,
+    siguiente: cantidad === paginaTamano, cargar, acumulada };
+  estado.actualizar();
 }
 
 function cerrarDetalle() {
@@ -242,7 +284,7 @@ async function cargarCargas(consulta = consultaCargas) {
         c.trabajador || c.actor, c.propietario, insignia(c.estado), insignia(c.despacho)]),
       'No hay abastecimientos para mostrar.',
       i => abrirFicha(`Abastecimiento ${datos[i].id} · ${datos[i].placa}`, datos[i]));
-    paginacion('pagina', 'anterior', 'siguiente', consulta.offset, datos.length);
+    paginacion('lista-cargas', consulta.offset, datos.length, delta => cargarCargas({ ...consulta, offset: consulta.offset + delta * paginaTamano }));
     estado.textContent = datos.length ? `${datos.length} ${datos.length === 1 ? 'resultado' : 'resultados'} en esta página.` : '';
   } catch (error) {
     if (!vigente()) return;
@@ -266,10 +308,10 @@ async function cargarAlertas(agregar = false, consulta = consultaAlertas, automa
   consultaAlertas = consulta;
   if (!agregar && !automatico) cerrarDetalle();
   listaAlertas = agregar ? listaAlertas.concat(datos) : datos;
-  el('alertas-mas').hidden = datos.length < paginaTamano;
   tabla('lista-alertas', ['Fecha (Bolivia)', 'ID', 'Tipo', 'Nivel', 'Estado', 'Placa', 'Estación', 'Departamento', 'Municipio', 'Analista', 'Responsable', 'Días transcurridos'],
     listaAlertas.map(a => [fechaVisible(a.fecha), a.id, a.tipo, insignia(a.nivel), insignia(a.estado),
       a.placa, a.estacion, a.departamento, a.municipio, a.revisor, a.responsable, a.dias]), undefined, i => mostrarDetalle(listaAlertas[i]));
+  paginacion('lista-alertas', 0, datos.length, () => cargarAlertas(true), true);
   await cargarNoEvaluables(false, automatico);
 }
 
@@ -288,10 +330,10 @@ async function cargarNoEvaluables(agregar = false, automatico = false) {
   if (solicitud !== solicitudNoEvaluables || sesion !== usuarioActivo) return;
   listaNoEvaluables = agregar ? listaNoEvaluables.concat(resultados) : resultados;
   offsetNoEvaluables = offset + resultados.length;
-  el('no-evaluables-mas').hidden = resultados.length < limite;
   tabla('lista-no-evaluables', ['Fecha (Bolivia)', 'Operación', 'Regla', 'Tipo', 'Placa', 'Estación', 'Motivo'],
     listaNoEvaluables.map(r => [fechaVisible(r.fecha), r.operacion, r.regla, r.tipo, r.placa, r.estacion, r.motivo]),
     'No hay reglas no evaluables para mostrar.');
+  paginacion('lista-no-evaluables', 0, resultados.length % paginaTamano === 0 && resultados.length ? paginaTamano : resultados.length % paginaTamano, () => cargarNoEvaluables(true), true);
 }
 
 async function mostrarDetalle(alerta) {
@@ -331,11 +373,9 @@ async function mostrarDetalle(alerta) {
       evidenciaFilas = evidenciaFilas.concat(operaciones);
       tabla('operaciones-alerta', ['ID', 'Fecha', 'Placa', 'Estación', 'Cantidad', 'Unidad'],
         evidenciaFilas.map(o => [o.id, fechaVisible(o.fecha), o.placa, o.estacion, formato.format(o.cantidad), o.unidad]));
-      el('mas-evidencia').hidden = operaciones.length < paginaTamano;
       evidenciaOffset += operaciones.length;
+      paginacion('operaciones-alerta', 0, operaciones.length, cargarEvidencia, true);
     };
-    el('mas-evidencia').hidden = true;
-    el('mas-evidencia').onclick = () => ejecutar(cargarEvidencia);
     await cargarEvidencia();
     const historial = await api(`alertas/${alerta.id}/historial`);
     if (vigente()) tabla('historial', ['Fecha (Bolivia)', 'Usuario', 'Estado', 'Observación'],
@@ -423,7 +463,7 @@ async function cargarDirectorio(offset = offsetDirectorio, consulta = consultaUs
   const filas = datos.map(fila => [fila.usuario, fila.nombre, fila.rol, insignia(fila.estado), fila.estacion, accionEstadoCuenta(fila)]);
   tabla('lista-directorio', ['Usuario', 'Nombre', 'Rol', 'Estado', 'Estación', 'Acción'], filas,
     undefined, i => abrirFicha(`Usuario · ${datos[i].usuario}`, datos[i]));
-  paginacion('directorio-pagina', 'directorio-anterior', 'directorio-siguiente', offset, datos.length);
+  paginacion('lista-directorio', offset, datos.length, delta => cargarDirectorio(offset + delta * paginaTamano, consulta));
 }
 
 async function cargarPanel() {
@@ -444,6 +484,11 @@ async function iniciar() {
   const cuenta = await api('me');
   const perfil = perfiles[cuenta.rol];
   usuarioActivo = cuenta;
+  paginasTabla.clear();
+  el('form-alta-vehiculo').reset();
+  el('alta-vehiculo-admin').open = false;
+  el('estado-alta-vehiculo').textContent = '';
+  ++solicitudAlta;
   territorio.limpiar();
   indicadoresEstaciones.limpiar();
   consultaCargas = { q: '', campo: 'todos', offset: 0 };
@@ -580,24 +625,18 @@ el('limpiar-cargas').onclick = () => ejecutar(async () => {
   mensaje();
   await cargarCargas({ q: '', campo: 'todos', offset: 0 });
 });
-el('anterior').onclick = () => ejecutar(() => cargarCargas({ ...consultaCargas, offset: Math.max(0, consultaCargas.offset - paginaTamano) }));
-el('siguiente').onclick = () => ejecutar(() => cargarCargas({ ...consultaCargas, offset: consultaCargas.offset + paginaTamano }));
 el('cerrar-alerta').onclick = cerrarDetalle;
-el('no-evaluables-mas').onclick = () => ejecutar(() => cargarNoEvaluables(true));
 el('detalle').addEventListener('cancel', event => { event.preventDefault(); cerrarDetalle(); });
 el('limpiar-alertas').onclick = () => ejecutar(() => {
   territorio.limpiarFiltroAlertas();
   el('filtros-alertas').reset();
   return cargarAlertas(false, {});
 });
-el('alertas-mas').onclick = () => ejecutar(() => cargarAlertas(true));
 el('limpiar-usuarios').onclick = () => ejecutar(() => {
   mostrarEstadoCuenta();
   el('filtros-usuarios').reset();
   return cargarDirectorio(0, {});
 });
-el('directorio-anterior').onclick = () => ejecutar(() => cargarDirectorio(Math.max(0, offsetDirectorio - paginaTamano)));
-el('directorio-siguiente').onclick = () => ejecutar(() => cargarDirectorio(offsetDirectorio + paginaTamano));
 prepararAdmin();
 prepararOperador();
 document.querySelectorAll('[data-panel]').forEach(button => {
@@ -623,7 +662,7 @@ setInterval(async () => {
     else await cargarDashboard();
     if (sesion === usuarioActivo) {
       const estado = el(panel === 'dashboard' ? 'actualizacion-dashboard' : 'actualizacion-alertas');
-      if (estado) estado.textContent = 'Actualizado: ' + new Date().toLocaleTimeString('es-BO');
+      if (estado) estado.textContent = '';
     }
   } catch (error) {
     if (sesion === usuarioActivo) {

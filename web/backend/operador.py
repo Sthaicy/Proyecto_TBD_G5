@@ -89,7 +89,7 @@ def coincide(columna, bind):
 
 
 def router(user, allowed):
-    api = APIRouter(prefix='/api/operador')
+    api = APIRouter(prefix='/api')
 
     def operador(account=Depends(user)):
         allowed(account, 'operador')
@@ -97,7 +97,7 @@ def router(user, allowed):
             raise HTTPException(403, 'Tu cuenta requiere una estación asignada.')
         return account
 
-    @api.get('/estacion')
+    @api.get('/operador/estacion')
     def estacion(account=Depends(operador)):
         with db.connection() as conn:
             estaciones = db.rows(conn, '''SELECT nombre,codigo_anh codigo,estado FROM estacion_servicio
@@ -106,7 +106,7 @@ def router(user, allowed):
             raise HTTPException(403, 'Revisa la estación asignada a tu cuenta.')
         return estaciones[0]
 
-    @api.get('/placas')
+    @api.get('/operador/placas')
     def placas(q: str = Query(min_length=2, max_length=20), account=Depends(operador)):
         termino = normalizar_placa(q)
         if len(termino) < 2:
@@ -118,7 +118,7 @@ def router(user, allowed):
                 prefijo=termino.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%',
                 estacion=account['estacion'])
 
-    @api.get('/vehiculos')
+    @api.get('/operador/vehiculos')
     def vehiculos(placa: str = Query('', max_length=20), marca: str = Query('', max_length=60),
                   categoria: str = Query('', max_length=40),
                   combustible: str = Query('', max_length=30), estado: str = Query('', max_length=10),
@@ -138,7 +138,7 @@ def router(user, allowed):
             return db.rows(conn, f'''SELECT * FROM ({FICHA}) WHERE {' AND '.join(condiciones)}
                 ORDER BY placa,id OFFSET :offset ROWS FETCH NEXT 100 ROWS ONLY''', **parametros)
 
-    @api.get('/despacho')
+    @api.get('/operador/despacho')
     def despacho(placa: str = Query(min_length=2, max_length=20), account=Depends(operador)):
         with db.connection() as conn:
             fichas = db.rows(conn, f'''{FICHA} AND {PLACA.format('v.placa')}=:placa
@@ -153,42 +153,32 @@ def router(user, allowed):
             ) else []
         return {'vehiculo': ficha, 'ofertas': ofertas}
 
-    @api.get('/alta-vehiculo/opciones')
+    @api.get('/operador/alta-vehiculo/opciones')
+    @api.get('/admin/alta-vehiculo/opciones')
     def opciones_alta(account=Depends(user)):
-        allowed(account, 'administrador', 'operador')
+        allowed(account, 'administrador')
         with db.connection() as conn:
-            combustible_sql = ('SELECT id_combustible id,nombre FROM combustible ORDER BY nombre'
-                               if account['rol'] == 'administrador'
-                               else COMBUSTIBLES_ESTACION + ' ORDER BY c.nombre')
             return {
                 'marca': db.rows(conn, 'SELECT id_marca id,nombre FROM marca ORDER BY nombre'),
                 'categoria': db.rows(conn, 'SELECT id_tipo_vehiculo id,nombre FROM tipo_vehiculo ORDER BY nombre'),
                 'uso': db.rows(conn, 'SELECT id_tipo_uso id,nombre FROM tipo_uso ORDER BY nombre'),
-                'combustible': db.rows(conn, combustible_sql,
-                                       estacion=account['estacion'] if account['rol'] == 'operador' else None)
-                               if account['rol'] == 'operador'
-                               else db.rows(conn, combustible_sql),
+                'combustible': db.rows(conn, 'SELECT id_combustible id,nombre FROM combustible ORDER BY nombre'),
             }
 
-    @api.post('/alta-vehiculo', status_code=201)
+    @api.post('/operador/alta-vehiculo', status_code=201)
+    @api.post('/admin/alta-vehiculo', status_code=201)
     def alta_vehiculo(data: VehiculoNuevo, account=Depends(user)):
-        allowed(account, 'administrador', 'operador')
-        if account['rol'] == 'operador' and account['estacion'] is None:
-            raise HTTPException(403, 'Tu cuenta requiere una estación asignada.')
+        allowed(account, 'administrador')
         placa = normalizar_placa(data.placa)
         if not 2 <= len(placa) <= 15:
             raise HTTPException(422, 'La placa debe tener entre 2 y 15 letras o números.')
         with db.connection() as conn:
             if db.rows(conn, f"SELECT id_vehiculo FROM vehiculo WHERE {PLACA.format('placa')}=:placa", placa=placa):
                 raise HTTPException(409, 'La placa ya está registrada. Usa la búsqueda para consultar el vehículo.')
-            if account['rol'] == 'operador':
-                valido = db.rows(conn, COMBUSTIBLES_ESTACION + ' AND c.id_combustible=:combustible',
-                                 estacion=account['estacion'], combustible=data.combustible)
-            else:
-                valido = db.rows(conn, 'SELECT id_combustible FROM combustible WHERE id_combustible=:combustible',
-                                 combustible=data.combustible)
+            valido = db.rows(conn, 'SELECT id_combustible FROM combustible WHERE id_combustible=:combustible',
+                             combustible=data.combustible)
             if not valido:
-                raise HTTPException(409, 'El combustible no existe o no está disponible en tu estación.')
+                raise HTTPException(409, 'El combustible no existe.')
             titulares = db.rows(conn, 'SELECT id_persona id,nombres,apellidos FROM persona WHERE ci=:ci', ci=data.ci.upper())
             with conn.cursor() as cur:
                 if titulares:
@@ -227,7 +217,7 @@ def router(user, allowed):
             conn.commit()
         return {'placa': placa}
 
-    @api.get('/propietarios')
+    @api.get('/operador/propietarios')
     def propietarios(q: str = Query(min_length=2, max_length=120), offset: int = Query(0, ge=0),
                      account=Depends(operador)):
         termino = q.strip()
@@ -245,7 +235,7 @@ def router(user, allowed):
                 ORDER BY propietario,propietario_id OFFSET :offset ROWS FETCH NEXT 100 ROWS ONLY''',
                 q=termino, placa=normalizar_placa(termino) or None, estacion=account['estacion'], offset=offset)
 
-    @api.get('/propietarios/{id_persona}/vehiculos')
+    @api.get('/operador/propietarios/{id_persona}/vehiculos')
     def vinculados(id_persona: int, account=Depends(operador)):
         with db.connection() as conn:
             return db.rows(conn, f'''{FICHA} AND p.id_persona=:persona ORDER BY v.placa''',

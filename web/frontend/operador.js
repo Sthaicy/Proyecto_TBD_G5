@@ -66,16 +66,11 @@ function limpiarDespacho(limpiarPlaca = true) {
   clearTimeout(sugerenciaTimer);
   if (limpiarPlaca) {
     el('buscar-despacho').reset();
-    el('form-alta-vehiculo').reset();
-    el('alta-vehiculo-operador').open = false;
-    el('estado-alta-vehiculo').textContent = '';
-    ++solicitudAlta;
   }
   el('placas-sugeridas').replaceChildren();
   el('registro').reset();
   el('campos-despacho').disabled = true;
   el('oferta').replaceChildren(new Option('Busca un vehículo', ''));
-  el('fecha-despacho').value = 'Automática al guardar';
   actualizarMonto();
   el('ficha-despacho').replaceChildren();
   el('estado-despacho').textContent = '';
@@ -135,8 +130,7 @@ async function buscarDespacho(placa) {
     if (!vigente()) return;
     el('estado-despacho').textContent = error.message;
     if (error.status === 404) {
-      el('form-alta-vehiculo').elements.placa.value = placa;
-      el('alta-vehiculo-operador').open = true;
+      el('estado-despacho').textContent = 'Placa no registrada. Solicita el registro al administrador.';
     }
   }
 }
@@ -175,17 +169,36 @@ function actualizarMonto() {
       if (!vigente()) return;
       cotizacionDespacho = { ...body, cotizacion: resultado.cotizacion };
       totalCotizado = resultado.total_bs;
-      monto.textContent = `Total a cobrar: ${formatoBs.format(resultado.total_bs)} Bs`;
-      tramos.replaceChildren(...resultado.tramos.map(tramo => {
-        const li = document.createElement('li');
-        const tarifa = tramo.codigo === 'SUBVENCIONADO' ? 'Subvencionado' : 'Internacional';
-        li.textContent = `${tarifa}: ${formato.format(tramo.cantidad)} ${resultado.unidad} × ${formatoPrecio.format(tramo.precio_bs)} Bs = ${formatoBs.format(tramo.monto_bs)} Bs`;
-        return li;
+      const totalEtiqueta = document.createElement('span');
+      totalEtiqueta.textContent = 'Total a cobrar';
+      const totalValor = document.createElement('strong');
+      totalValor.textContent = `${formatoBs.format(resultado.total_bs)} Bs`;
+      monto.replaceChildren(totalEtiqueta, totalValor);
+      const tarjeta = (titulo, valor, detalle, clase = '') => {
+        const card = document.createElement('div');
+        card.className = `cobro-tarjeta ${clase}`;
+        const label = document.createElement('span'); label.textContent = titulo;
+        const importe = document.createElement('strong'); importe.textContent = valor;
+        const nota = document.createElement('small'); nota.textContent = detalle;
+        card.append(label, importe, nota);
+        return card;
+      };
+      tramos.replaceChildren(...['SUBVENCIONADO', 'INTERNACIONAL'].map(codigo => {
+        const tramo = resultado.tramos.find(t => t.codigo === codigo);
+        return tarjeta(codigo === 'SUBVENCIONADO' ? 'Subvencionado' : 'Internacional',
+          `${formatoBs.format(tramo?.monto_bs ?? 0)} Bs`,
+          tramo ? `${formato.format(tramo.cantidad)} ${resultado.unidad} · ${formatoPrecio.format(tramo.precio_bs)} Bs/${resultado.unidad}` : 'Sin importe en esta tarifa');
       }));
       if (resultado.limite_subvencionado !== null && resultado.limite_subvencionado !== undefined) {
-        const cupo = document.createElement('li');
-        cupo.textContent = `Cupo semanal (lunes a domingo): ${formato.format(resultado.consumido_subvencionado)} L consumidos de ${formato.format(resultado.limite_subvencionado)} L; disponible ${formato.format(resultado.disponible_subvencionado)} L.`;
-        tramos.append(cupo);
+        const cupo = document.createElement('section'); cupo.className = 'cupo-resumen';
+        const titulo = document.createElement('h3'); titulo.textContent = 'Cupo semanal';
+        const tarjetas = document.createElement('div'); tarjetas.className = 'cupo-tarjetas';
+        tarjetas.append(
+          tarjeta('Límite', `${formato.format(resultado.limite_subvencionado)} L`, 'Lunes a domingo'),
+          tarjeta('Utilizado', `${formato.format(resultado.consumido_subvencionado)} L`, 'A precio subvencionado'),
+          tarjeta('Disponible', `${formato.format(resultado.disponible_subvencionado)} L`, 'Antes de esta venta', 'cupo-disponible')
+        );
+        cupo.append(titulo, tarjetas); tramos.append(cupo);
       }
       tramos.hidden = false;
       boton.disabled = false;
@@ -222,7 +235,6 @@ async function registrarDespacho() {
     quitarClaveIdempotencia(cobro);
     const estado = el('resultado-despacho');
     estado.dataset.aviso = 'false';
-    el('fecha-despacho').value = fechaVisible(resultado.fecha);
     const capacidad = resultado.alerta_capacidad
       ? 'Exceso de capacidad aceptado y marcado para fiscalización.'
       : resultado.exceso_capacidad
@@ -231,7 +243,7 @@ async function registrarDespacho() {
     const tipos = (resultado.alertas || []).map(a => `${a.tipo} (${a.nivel})`).join(', ');
     const pendientes = (resultado.no_evaluables || []).map(a => `${a.tipo}: ${a.motivo}`).join(' · ');
     estado.textContent = `Cobro confirmado por el operador. Venta ${resultado.id} guardada. ${capacidad} Total: ${formatoBs.format(resultado.monto_bs)} Bs. Alertas: ${resultado.alertas_generadas ?? 0}. `
-      + (tipos ? `Detectadas: ${tipos}. ` : 'No se detectó exceso en las reglas evaluables; verifica su vigencia si esperabas una alerta. ')
+      + (tipos ? `Detectadas: ${tipos}. ` : 'Sin alertas en esta venta. ')
       + (pendientes ? `Reglas sin evaluar: ${pendientes}` : '');
     el('registro').elements.cantidad.value = '';
     actualizarMonto();
@@ -265,7 +277,7 @@ async function cargarOpcionesAlta() {
   boton.disabled = true;
   status.textContent = 'Cargando opciones…';
   try {
-    const opciones = await api('operador/alta-vehiculo/opciones');
+    const opciones = await api('admin/alta-vehiculo/opciones');
     if (solicitud !== solicitudAlta || sesion !== usuarioActivo) return;
     for (const [campo, filas] of Object.entries(opciones)) {
       const select = form.elements[campo];
@@ -274,7 +286,7 @@ async function cargarOpcionesAlta() {
       if (filas.some(f => String(f.id) === anterior)) select.value = anterior;
     }
     const disponibles = Object.values(opciones).every(filas => filas.length);
-    status.textContent = disponibles ? '' : 'Faltan opciones de catálogo o combustibles activos en tu estación.';
+    status.textContent = disponibles ? '' : 'Faltan opciones de catálogo.';
     boton.disabled = !disponibles;
   } catch (error) {
     if (solicitud === solicitudAlta && sesion === usuarioActivo) status.textContent = error.message;
@@ -287,12 +299,11 @@ async function guardarVehiculoNuevo(data) {
   status.textContent = 'Guardando vehículo…';
   try {
     const body = Object.fromEntries([...data].filter(([, valor]) => valor.trim()));
-    const resultado = await api('operador/alta-vehiculo', { method: 'POST', body: JSON.stringify(body) });
+    const resultado = await api('admin/alta-vehiculo', { method: 'POST', body: JSON.stringify(body) });
     if (sesion !== usuarioActivo) return;
-    limpiarDespacho();
-    el('placa-despacho').value = resultado.placa;
-    await buscarDespacho(resultado.placa);
-    if (sesion === usuarioActivo) mensaje(`Vehículo ${resultado.placa} registrado en Oracle.`);
+    el('form-alta-vehiculo').reset();
+    status.textContent = `Vehículo ${resultado.placa} registrado correctamente.`;
+    await cargarAdmin('vehiculos', {}, 0);
   } catch (error) {
     if (sesion === usuarioActivo) status.textContent = error.message;
   }
@@ -336,16 +347,11 @@ async function consultarOperador(id, consulta = estadosOperador.get(id).consulta
   const sesion = usuarioActivo;
   const status = el(`estado-${id}`);
   const lista = `lista-${id}`;
-  const pagina = `pagina-${id}`;
-  const anterior = `anterior-${id}`;
-  const siguiente = `siguiente-${id}`;
   const propietario = id === 'consulta-propietario';
   const claves = propietario ? ['propietario', 'ci', 'vehiculos'] : columnasVehiculo;
   if (!Object.keys(consulta).length) {
     status.textContent = propietario ? 'Ingresa un CI, nombre o placa.' : 'Ingresa una placa o selecciona un filtro.';
     el(lista).replaceChildren();
-    el(pagina).textContent = '';
-    el(anterior).disabled = el(siguiente).disabled = true;
     Object.assign(estado, { consulta, offset });
     return;
   }
@@ -357,7 +363,7 @@ async function consultarOperador(id, consulta = estadosOperador.get(id).consulta
     status.textContent = '';
     tabla(lista, claves.map(etiquetaCampo), datos.map(fila => claves.map(clave => valorDetalle(clave, fila[clave]))),
       'Sin coincidencias para tu estación.', i => propietario ? verPropietarioOperador(datos[i]) : verVehiculoOperador(datos[i]));
-    paginacion(pagina, anterior, siguiente, offset, datos.length);
+    paginacion(lista, offset, datos.length, delta => consultarOperador(id, consulta, offset + delta * paginaTamano));
   } catch (error) {
     if (solicitud === estado.solicitud && sesion === usuarioActivo) {
       status.textContent = `${error.message} Pulsa Buscar para reintentar.`;
@@ -381,8 +387,6 @@ function prepararOperador() {
           <div class="filter-actions"><button type="submit" class="primary">Buscar</button>
           <button id="limpiar-${id}" type="button">Limpiar</button></div></form>
         <p id="estado-${id}" class="muted" role="status"></p><div id="lista-${id}"></div>
-        <div class="pagination"><button id="anterior-${id}" type="button">Anterior</button>
-        <span id="pagina-${id}" aria-live="polite"></span><button id="siguiente-${id}" type="button">Siguiente</button></div>
       </article>`;
     el('despacho').after(section);
     const form = el(`filtros-${id}`);
@@ -397,9 +401,6 @@ function prepararOperador() {
       form.reset();
       consultarOperador(id, {}, 0);
     };
-    const estado = estadosOperador.get(id);
-    el(`anterior-${id}`).onclick = () => consultarOperador(id, estado.consulta, Math.max(0, estado.offset - paginaTamano));
-    el(`siguiente-${id}`).onclick = () => consultarOperador(id, estado.consulta, estado.offset + paginaTamano);
   }
   el('campos-historial').append(...['desde', 'hasta', 'placa', 'titular', 'combustible', 'estado']
     .map(campo => filtroCampo(campo, '', 'historial-operador')));
@@ -408,14 +409,15 @@ function prepararOperador() {
   el('oferta').onchange = actualizarMonto;
   el('huella-confirmada').onchange = actualizarMonto;
   el('registro').elements.cantidad.oninput = () => {
-    el('fecha-despacho').value = 'Automática al guardar';
     el('resultado-despacho').textContent = '';
     actualizarMonto();
   };
-  el('alta-vehiculo-operador').ontoggle = () => {
-    if (el('alta-vehiculo-operador').open) {
-      const placa = el('form-alta-vehiculo').elements.placa;
-      if (!placa.value) placa.value = el('placa-despacho').value;
+  const altaAdmin = document.createElement('article');
+  altaAdmin.className = 'card';
+  altaAdmin.append(el('plantilla-alta-vehiculo').content.cloneNode(true));
+  el('vehiculos').insertBefore(altaAdmin, el('vehiculos').querySelector('.card'));
+  el('alta-vehiculo-admin').ontoggle = () => {
+    if (el('alta-vehiculo-admin').open) {
       cargarOpcionesAlta();
     }
   };
