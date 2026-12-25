@@ -1,139 +1,158 @@
-# Prueba de despliegue web en la VM Azure existente
+# Publicación web en Azure
 
-La misma VM aloja Oracle, backend/frontend y Caddy (HTTPS). No requiere una VM
-adicional. Usa la base compartida existente: los cambios de la demo son reales.
-Estos pasos actualizan la web y sus dependencias SQL sin reemplazar datos. La instalación desde cero se describe en [Instalación](../sql/README.md); no se ejecuta sobre esta base existente.
-La aplicación local y sus túneles pueden seguir usándose como antes.
+La VM existente puede alojar Oracle, FastAPI y Caddy. El backend accede a la base
+por la red Docker y Caddy publica la interfaz con HTTPS. Los datos y cuentas son
+los mismos que utiliza la aplicación local.
 
-## 1. Preparar DNS y puertos en Azure
+Requisitos: Oracle con el modelo de 43 tablas, cuenta `FUEL_WEB` habilitada,
+Docker Compose con soporte para `--wait`, DNS público de la VM y puertos TCP
+80/443 permitidos. La [instalación de Oracle](../sql/README.md) se realiza por
+separado y no se repite al publicar la web.
 
-Con la VM encendida, abre su recurso de IP pública → Configuración → Etiqueta de
-nombre DNS. Elige una etiqueta disponible, guarda y copia el FQDN completo que
-muestra Azure. No inventes el sufijo: puede incluir un identificador adicional.
-No necesitas comprar un dominio ni contratar Azure DNS para esa etiqueta.
+## 1. Red y DNS
 
-En el NSG que controla la VM permite TCP 80 y 443 desde Internet (dos reglas,
-prioridades libres). Son necesarios para acceder a HTTPS y validar el certificado.
-Mantén SSH según las IP autorizadas y Oracle 1521/1522 sin acceso público. No abras
-8000. Si existe un firewall adicional en Debian, también debe permitir 80/443.
-Comprueba que no haya otro servicio usando esos puertos antes de arrancar Caddy.
+En la IP pública de Azure, configurar una etiqueta DNS y copiar el FQDN completo.
+En el grupo de seguridad de red, permitir TCP 80 y 443 hacia la VM. Si hay un
+firewall adicional en Debian, debe permitir los mismos puertos. Mantener SSH
+restringido a las conexiones autorizadas; Oracle 1521/1522 y el backend 8000
+permanecen sin publicación directa a Internet.
 
-## 2. Llevar esta versión a la VM
-
-Desde la raíz del repositorio EN TU COMPUTADORA:
+Comprobar que el DNS resuelva a la IP pública y que los puertos estén disponibles:
 
 ```bash
-tar --exclude='.env' --exclude='__pycache__' --exclude='*.pyc' --exclude='.pytest_cache' -czf /tmp/tbd-web-azure.tar.gz web sql scripts deploy compose.azure.yml .dockerignore
-scp -i ~/Descargas/key-tbd-g5.pem /tmp/tbd-web-azure.tar.gz sthaicy@IP_PUBLICA_AZURE:~/
+getent ahostsv4 TU_FQDN
+sudo ss -ltnp '( sport = :80 or sport = :443 or sport = :8000 )'
 ```
 
-El paquete no lleva credenciales ni la base de datos. Alternativamente usa Git si
-esta versión ya fue publicada y puedes actualizar sin conflictos en la VM.
+## 2. Transferir el código
 
-En la terminal SSH DE LA VM:
+Desde la raíz del proyecto en la computadora local:
 
 ```bash
+python3 scripts/empaquetar_entrega.py \
+  --perfil despliegue --salida /tmp/tbd-web-azure.tar.gz
+scp -i ~/Descargas/key-tbd-g5.pem \
+  /tmp/tbd-web-azure.tar.gz /tmp/tbd-web-azure.tar.gz.sha256 \
+  sthaicy@IP_PUBLICA_AZURE:~/
+```
+
+Si el archivo de salida ya existe, elegir otro nombre y utilizarlo también en
+los comandos de transferencia y extracción.
+
+En la VM:
+
+```bash
+cd ~
+sha256sum -c tbd-web-azure.tar.gz.sha256
 cd ~/Proyecto_TBD_G5
 tar -xzf ~/tbd-web-azure.tar.gz
 sudo docker compose start oracle
 sudo docker compose ps
 ```
 
-Espera a que Oracle esté healthy. El paquete presupone que docker-compose.yml y
-el .env administrativo ya existen en esa carpeta. No los sustituye.
+El comprobante debe indicar `OK`. Oracle debe alcanzar el estado `healthy`.
+Este perfil del paquete no incluye `docker-compose.yml`, los `.env` privados ni
+los datos del volumen. Conserva la configuración administrativa existente de la VM.
 
-Antes de construir el backend, detener los clientes que escriben, crear un respaldo
-y abrir SQL*Plus con `sudo docker compose exec oracle sqlplus -L FUEL_APP@//localhost:1521/FREEPDB1`.
-Ejecutar `@/workspace/sql/reinstalar_logica.sql` y comprobar que termine sin errores.
-Recompila vistas y motor y aplica permisos sobre el modelo final; conserva datos, cuentas y severidades históricas. No añade columnas a esquemas anteriores.
+## 3. Configurar las variables privadas
 
-## 3. Variables privadas de la VM
-
-Edita el `.env` de la raíz en LA VM y agrega (conservando ORACLE_PWD y DB_PORT):
+En la VM, agregar al `.env` de la raíz, conservando las demás variables:
 
 ```dotenv
-WEB_DOMAIN=EL_FQDN_COMPLETO_COPIADO_DE_AZURE
+WEB_DOMAIN=TU_FQDN
 ```
 
-Solo el nombre, sin https:// ni rutas. Crea web/.env en LA VM sin sobrescribir si
-ya existe:
+Usar solo el nombre DNS, sin protocolo ni rutas. En `web/.env` configurar:
+
+```dotenv
+DB_USER=FUEL_WEB
+DB_PASSWORD="CONTRASENA_ORACLE_DE_FUEL_WEB"
+DB_SCHEMA=FUEL_APP
+DB_DSN=oracle:1521/FREEPDB1
+COOKIE_SECURE=true
+```
+
+Si ese archivo no existe:
 
 ```bash
-cp -n web/.env.example web/.env
-chmod 600 web/.env
+if [ ! -f web/.env ]; then
+  cp web/.env.example web/.env
+fi
+chmod 600 .env web/.env
 nano web/.env
 ```
 
-Configura DB_USER=FUEL_WEB, DB_PASSWORD con su contraseña Oracle, DB_SCHEMA=FUEL_APP.
-No necesitas túnel: compose.azure.yml fuerza DB_DSN=oracle:1521/FREEPDB1 y cookies
-Secure para HTTPS. No uses SYS/SYSTEM. No compartas estos archivos ni los subas a Git.
+`compose.azure.yml` establece el DSN interno y las cookies seguras. No requiere
+túnel SSH. Las contraseñas web son distintas de la contraseña Oracle.
 
-## 4. Construir y arrancar solamente los servicios web
+## 4. Publicar
 
-EN LA VM, desde ~/Proyecto_TBD_G5:
+Desde la raíz del proyecto en la VM:
 
 ```bash
-sudo docker compose -f docker-compose.yml -f compose.azure.yml config --quiet
-sudo docker compose -f docker-compose.yml -f compose.azure.yml build backend
-sudo docker compose -f docker-compose.yml -f compose.azure.yml up -d --no-deps backend proxy
-sudo docker compose -f docker-compose.yml -f compose.azure.yml ps
-sudo docker compose -f docker-compose.yml -f compose.azure.yml logs --tail 60 backend proxy
-curl --fail http://127.0.0.1:8000/api/health
+sudo bash scripts/publicar_web.sh
 ```
 
-No se incluye Oracle en el comando up: se conserva el contenedor que ya funciona.
-Caddy puede tardar en obtener el certificado; deben estar listos DNS, 80/443 y la
-salida a Internet. Si no obtiene certificado, revisa sus logs y resolución DNS;
-no aceptes certificados inválidos ni desactives HTTPS como solución.
+El script valida la configuración, construye el backend, espera su healthcheck,
+inicia Caddy y comprueba HTTPS. No inicia ni recrea Oracle. Al terminar debe
+mostrar la URL publicada. Verificar el estado y los mensajes:
 
-Abre https://TU_FQDN en cualquier navegador. No requiere túnel SSH ni dejar el
-backend local encendido. Inicia sesión con las cuentas web activas y contraseñas
-que ya configuraste. El primer /api/me 401 antes del login es normal.
+```bash
+sudo docker compose -f docker-compose.yml -f compose.azure.yml ps
+sudo docker compose -f docker-compose.yml -f compose.azure.yml logs --tail 60 backend proxy
+curl --fail --show-error http://127.0.0.1:8000/api/health
+```
 
-## 5. Prueba de presentación
+Una base que ya funciona con esta versión no requiere recompilar PL/SQL para
+publicar la web. Si el diagnóstico identifica objetos incompatibles, resolver
+la versión del esquema antes de continuar. `sql/reinstalar_logica.sql` recompila
+objetos del modelo completo existente; no migra columnas ni reemplaza los datos.
+Su ejecución requiere mantenimiento planificado y respaldo.
 
-- Abre desde un celular usando datos móviles para comprobar acceso externo.
-- Entra con analista, operador y administrador según las funciones a mostrar.
-- Registra una carga de prueba y comprueba persistencia al recargar.
-- Para actualizar una base existente, instala `sql/reinstalar_logica.sql` como
-  FUEL_APP sobre el modelo final. Recompila motor, indicadores y permisos;
-  no añade tablas ni reemplaza los datos.
-- Prueba activar/desactivar cuentas y reactiva la cuenta al terminar.
-- Prueba el flujo administrador → operador → auditor con una regla vigente.
-  Alertas consultan cada cinco segundos; dashboard, como máximo una vez por minuto.
-- Revisa CPU/RAM/espacio durante la prueba: docker stats --no-stream, free -h, df -h.
-- Ajusta el apagado automático para que no interrumpa la presentación.
+Caddy obtiene el certificado cuando el DNS y la conectividad están disponibles.
+Si falla, revisar sus logs y los puertos 80/443. No desactivar la validación TLS.
 
-## 6. Detener la web y volver a arrancarla
+## 5. Comprobar el acceso externo
 
-EN LA VM:
+Abrir `https://TU_FQDN` desde otra red, por ejemplo con datos móviles. Comprobar
+el inicio de sesión, los indicadores y una operación del
+[flujo de ventas y alertas](../documentacion/operacion.md). Las ventas se guardan
+en la base compartida y modifican inventario y cupo.
+
+La web publicada no necesita la computadora local encendida. La VM debe permanecer
+operativa; ajustar su apagado automático al horario de uso. El primer `/api/me`
+con respuesta 401 antes del inicio de sesión es normal.
+
+## 6. Detener, reanudar y actualizar
+
+Para detener únicamente la web:
 
 ```bash
 sudo docker compose -f docker-compose.yml -f compose.azure.yml stop proxy backend
 ```
 
-Esto deja Oracle funcionando y conserva los datos y certificados. Para reanudar:
+Con Oracle saludable, reanudar:
 
 ```bash
 sudo docker compose -f docker-compose.yml -f compose.azure.yml start backend proxy
 ```
 
-Para apagar todo al terminar, detén después Oracle con docker compose stop oracle
-y detén/desasigna la VM desde Azure. No utilices down -v ni borres los volúmenes.
-Puedes retirar las reglas 80/443 si ya no necesitas acceso público.
+Para actualizar el código, transferir un paquete nuevo y repetir
+`scripts/publicar_web.sh`. Una reconstrucción del backend cierra las sesiones
+web que estaban abiertas. No elimina usuarios ni ventas.
 
-## Operación y evidencias
+Para apagar toda la VM, detener Oracle de forma ordenada y detener/desasignar
+la instancia desde Azure. No eliminar los volúmenes. Los recursos siguen sujetos
+a la facturación de la suscripción mientras permanezcan asignados.
 
-Antes de publicar esta versión ejecutar `sql/reinstalar_logica.sql` como
-FUEL_APP, si es necesario recompilar objetos del modelo final: instala motor y
-vistas/permisos de indicadores sin reemplazar datos ni migrar columnas.
-Los ejecutores administrativos están en `scripts/operacion_oracle.py`,
-`scripts/instalar_operacion.py` y `scripts/monitorear_infraestructura.py`;
-cada uno dispone de ayuda mediante `--help`.
-Comprobar `healthy` de backend antes del proxy; si se inicia con `--no-deps`, revisar
-explícitamente ambos estados. No declarar HTTPS disponible antes de la prueba externa.
+## Diagnóstico
 
-El ejecutor `sudo bash scripts/publicar_web.sh` reúne validación de configuración,
-construcción, espera del healthcheck del backend y comprobación HTTPS. Usarlo solo
-cuando DNS, NSG y la migración de indicadores estén listos. No inicia ni recrea Oracle.
-El healthcheck del backend comprueba acceso a las vistas nuevas, no solo al listener.
+| Síntoma | Comprobación |
+|---|---|
+| Backend sin salud | Credenciales, cuenta Oracle, esquema y permisos de `FUEL_WEB`. |
+| Backend saludable, HTTPS no disponible | DNS, reglas de red, firewall y logs de Caddy. |
+| Puerto ocupado | Servicio que escucha en 80, 443 u 8000 antes del despliegue. |
+| Acceso desde la VM, pero no desde otra red | Reglas efectivas de Azure y firewall de Debian. |
+
+Los servicios administrativos y sus ejemplos están en `deploy/systemd/`.
+Los scripts de operación y monitoreo disponen de ayuda mediante `--help`.

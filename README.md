@@ -1,23 +1,58 @@
 # Control y monitoreo de combustible — Grupo 5
 
-Oracle Free 26ai, backend FastAPI e interfaz web. Integrantes: Alba Arrosquipa,
-Sthaicy Bustamante y Rogelio Cortez.
+Sistema de registro de ventas, control de cupos y detección de operaciones
+irregulares. Utiliza Oracle AI Database Free en Docker, una API FastAPI y una
+interfaz web. Integrantes: Alba Arrosquipa, Sthaicy Bustamante y Rogelio Cortez.
 
-## Usar la instalación actual
+## Arquitectura
 
-La base está en el contenedor Oracle de Azure y la aplicación puede ejecutarse
-localmente. Esta rama utiliza el modelo V3 (43 tablas): si Azure conserva las 44
-tablas anteriores, aplicar primero la migración externa y la recarga planificada,
-con respaldo. No ejecutar el instalador inicial sobre las tablas existentes.
-Se conservan las cuatro cuentas y el volumen Oracle.
+El modelo contiene 43 tablas. `FUEL_APP` administra sus objetos y `FUEL_WEB`
+conecta la aplicación con permisos limitados. Oracle conserva los datos en un
+volumen persistente y publica su listener únicamente en la interfaz local del servidor.
 
-En una terminal, abrir el túnel:
+La aplicación admite dos formas de ejecución:
+
+- **Local con Oracle en Azure:** FastAPI y el navegador se conectan a la VM mediante un túnel SSH.
+- **Web en Azure:** el backend accede a Oracle por la red Docker y Caddy publica la interfaz mediante HTTPS.
+
+La configuración de despliegue está en [deploy/README.md](deploy/README.md).
+El diagrama de infraestructura está en [documentacion/arquitectura.mmd](documentacion/arquitectura.mmd).
+
+## Ejecutar con la base existente
+
+Requisitos: Python 3.11 o posterior, acceso SSH a la VM y credenciales Oracle de
+`FUEL_WEB`. Desde la raíz del repositorio, preparar el entorno una sola vez:
 
 ```bash
-ssh -i ~/Descargas/key-tbd-g5.pem -N -o ExitOnForwardFailure=yes -L 127.0.0.1:1523:127.0.0.1:1522 sthaicy@IP_PUBLICA_AZURE
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r web/backend/requirements.txt
 ```
 
-En otra terminal, desde la raíz del proyecto:
+Si `web/.env` no existe, copiar `web/.env.example` y configurar:
+
+```dotenv
+DB_USER=FUEL_WEB
+DB_PASSWORD="CONTRASENA_ORACLE_DE_FUEL_WEB"
+DB_SCHEMA=FUEL_APP
+DB_DSN=127.0.0.1:1523/FREEPDB1
+WEB_PORT=8000
+COOKIE_SECURE=false
+```
+
+El `.env` de la raíz configura Docker; `web/.env` configura el backend.
+Ambos son privados. Para Oracle en la misma computadora, el DSN habitual es
+`127.0.0.1:1522/FREEPDB1` y no se necesita túnel.
+
+Para conectarse a Azure, mantener abierta una terminal con:
+
+```bash
+ssh -i ~/Descargas/key-tbd-g5.pem -N \
+  -o ExitOnForwardFailure=yes \
+  -L 127.0.0.1:1523:127.0.0.1:1522 sthaicy@IP_PUBLICA_AZURE
+```
+
+En otra terminal, desde el proyecto:
 
 ```bash
 source .venv/bin/activate
@@ -25,142 +60,132 @@ python -m web.run check
 python -m web.run
 ```
 
-Abrir http://127.0.0.1:8000. `web/.env` contiene la cuenta Oracle FUEL_WEB,
-DB_SCHEMA=FUEL_APP y DB_DSN=127.0.0.1:1523/FREEPDB1. Las contraseñas web son las
-que ya se configuraron. `.env` de la raíz configura Docker; no es la clave de acceso web.
+Abrir http://127.0.0.1:8000. Una instalación existente no requiere volver a
+crear cuentas, cargar datos ni ejecutar el esquema inicial.
 
-| Cuenta web | Función |
+## Cuentas y permisos
+
+| Cuenta | Función |
 |---|---|
-| `admin.prueba` | Reglas, precios, inventario, directorios y administración. |
-| `operador.cbba` | Cotizar y confirmar cargas en su estación asignada. |
-| `auditor.demo` | Consultar evidencias, revisar alertas y registrar su seguimiento. |
-| `analista.prueba` | Consultar indicadores y datos analíticos. |
+| `admin.prueba` | Reglas, precios, inventario, directorios y registro de vehículos. |
+| `analista.prueba` | Consulta de indicadores y análisis. |
+| `auditor.demo` | Consulta de operaciones, evidencias y seguimiento de alertas. |
+| `operador.cbba` | Ventas e historial de su estación. |
+| `operador.est.001` a `operador.est.020` | Una cuenta operativa por estación; ventas e historial limitados a su sede. |
 
-El comando `python -m web.backend.crear_operadores_estaciones --dsn 127.0.0.1:1522/FREEPDB1`
-crea las 20 cuentas `operador.est.001` a `operador.est.020` usando el primer operario
-histórico de cada sede. Solicita una contraseña de prueba común, no cambia claves
-existentes y no modifica las ventas. La distribución es 7 Cochabamba, 7 Santa Cruz
-y 6 La Paz. Cada cuenta opera y consulta únicamente su estación.
+Las contraseñas se establecen durante la creación de cuentas. No hay claves
+predeterminadas en el código. Los 40 operadores históricos se conservan inactivos;
+las cuatro cuentas iniciales y las veinte cuentas de estación forman los accesos
+previstos para la instalación completa. Los 1000 titulares del lote son compradores,
+no cuentas de inicio de sesión.
 
-El cupo subvencionado se renueva el lunes a las 00:00 de Bolivia y se comparte
-entre estaciones. Se calcula en `sql/06_cupo_semanal.sql`: público 5 tanques,
-carga 4, motos 2, particulares 1.5/2/2.5 según cilindrada. Sin confirmación manual
-de huella simulada se cobra todo internacional; con confirmación, el excedente
-se cobra internacional. El operador confirma el cobro antes de guardar.
-El conjunto sintético asigna como máximo dos vehículos por titular; no se impone
-ese límite como restricción de la aplicación. Todos los precios y puntos son de prueba.
+El procedimiento de creación está en [sql/README.md](sql/README.md).
+Las cuentas web utilizan `usuario_sistema`; no se crea un usuario Oracle por estación.
 
-## Archivos definitivos
+## Operación y reglas
+
+El administrador configura el alcance, umbral y vigencia de las reglas. El operador
+selecciona una placa, cotiza los litros y confirma el cobro. El backend guarda la
+venta y ejecuta el motor PL/SQL antes del mismo `COMMIT`. El auditor consulta la
+alerta, sus operaciones de respaldo y su historial de revisión.
+
+- El cupo subvencionado es semanal, compartido entre estaciones y se renueva el lunes a las 00:00 de Bolivia.
+- El saldo disponible se cobra a precio subvencionado y el excedente a precio internacional.
+- Sin confirmación de huella y un código activo del titular, toda la carga se cobra a precio internacional. La confirmación es manual; no hay un lector integrado.
+- La capacidad física y el stock se comprueban antes de guardar. El administrador registra vehículos; el operador no puede hacerlo.
+- Las reglas de volumen, frecuencia, capacidad acumulada, consumo esperado, concentración y trayectos evalúan las ventas aplicables. Una venta puede generar varias alertas o ninguna.
+- Las alertas se consultan cada cinco segundos mientras la pestaña está visible. El dashboard se actualiza aproximadamente cada minuto.
+
+El generador asigna como máximo dos vehículos por titular; ese máximo no se impone
+como restricción de registro en la aplicación. Los precios, coordenadas y tiempos
+de trayecto del lote son sintéticos.
+
+Ver [Operación del sistema](documentacion/operacion.md) e
+[Indicadores](documentacion/dashboard-estaciones.md).
+
+## Estructura del repositorio
 
 | Ubicación | Contenido |
 |---|---|
-| `sql/01_schema.sql` | Modelo completo: 43 tablas, índices, restricciones y triggers de integridad. Solo para esquema vacío. |
-| `sql/02_logica_negocio.sql` | PL/SQL: reglas, evaluación, generación e historial de alertas, estado de cuentas y bloqueo de stock. |
-| `sql/03_permisos_web.sql` | Contrato de permisos del backend, con roles técnicos si ya están instalados. |
-| `sql/04_indicadores_estaciones.sql` | Vistas de balance, conciliación, despachos y movimientos. |
-| `sql/06_cupo_semanal.sql` | Función compartida para calcular el cupo semanal por perfil. |
-| `sql/05_contexto_historico.sql` | Captura histórica, protección de versiones y vigencias de trayectos. |
-| `sql/instalar_sistema.sql` | Entrada de instalación desde cero, con FUEL_APP/FUEL_WEB ya creados. |
-| `sql/verificar_sistema.sql` | Verificación de estructura, objetos, restricciones y permisos de indicadores. |
-| `Datos_Oficiales/` | Generador ordenado del historial sintético y comprobación del lote. |
-| `sql/demo/` | Datos identificados de demostración, antecedentes de trayectos y consultas de verificación. |
-| `sql/seguridad/` | Roles, perfiles, auditoría Oracle y pruebas de privilegios. |
-| `sql/diagnostico/` | Comprobaciones específicas de indicadores. |
-| `sql/mantenimiento/` | Vaciado operativo explícito, excluido de la instalación normal. |
+| `sql/01_schema.sql` | Tablas, relaciones, índices y controles de integridad. |
+| `sql/02_logica_negocio.sql` | Evaluación de reglas, alertas, historial y procedimientos operativos. |
+| `sql/03_permisos_web.sql` | Permisos del backend. |
+| `sql/04_indicadores_estaciones.sql` | Vistas de despachos, movimientos, balance y conciliación. |
+| `sql/05_contexto_historico.sql` | Contexto histórico y protección de versiones. |
+| `sql/06_cupo_semanal.sql` | Cálculo del cupo por tipo, uso y cilindrada. |
+| `sql/instalar_sistema.sql` | Instalación sobre un esquema vacío. |
+| `sql/reinstalar_logica.sql` | Recompilación sobre el modelo completo existente. |
+| `sql/verificar_sistema.sql` | Comprobación de estructura, restricciones, objetos y permisos. |
+| `sql/seguridad/` | Roles, perfiles, auditoría y comprobaciones de privilegios. |
+| `sql/diagnostico/` | Diagnóstico de indicadores. |
+| `sql/mantenimiento/` | Vaciado operativo, fuera de la instalación normal. |
+| `sql/demo/` | Casos aislados opcionales con datos DEF. No se requieren para operar. |
+| `Datos_Oficiales/` | Generación y verificación del lote sintético. |
 | `web/frontend/` y `web/backend/` | Interfaz y API. |
-| `scripts/` | Respaldo, restauración aislada, monitoreo, empaquetado y pruebas locales. |
-| `deploy/` | Servicios operativos y publicación web con HTTPS. |
-| `tests/` y `web/backend/tests/` | Pruebas de aplicación, consultas e infraestructura. |
+| `scripts/` | Operación, respaldo, recuperación, monitoreo y empaquetado. |
+| `deploy/` | Publicación HTTPS y servicios de operación. |
+| `tests/` y `web/backend/tests/` | Pruebas automatizadas. |
+| `Diagramas/` e `Informes/` | Archivos académicos versionados. |
+| `documentacion/` | Arquitectura, operación e indicadores. |
 
-Los scripts incrementales anteriores se integraron en el modelo y los objetos
-finales. No se deben ejecutar las instrucciones de migraciones antiguas de otras
-revisiones del repositorio.
+## Instalación desde cero
 
-## Recrear el sistema
+Seguir [sql/README.md](sql/README.md). El generador produce 1000 titulares,
+1500 vehículos, 20 estaciones y 50.000 operaciones entre junio y noviembre de 2026.
+Cada estación tiene operaciones durante los 183 días y dos operadores históricos
+con sede fija. La distribución es 7 estaciones en Cochabamba, 7 en Santa Cruz y
+6 en La Paz. Las alertas del historial se calculan con PL/SQL.
 
-Seguir [Instalación desde cero](sql/README.md). El procedimiento crea las cuentas
-Oracle, instala el modelo completo, solicita las claves de las cuatro cuentas web
-y genera el historial con sus alertas. La preparación de los escenarios está
-separada para no consumir antes de tiempo la ventana geográfica de la defensa.
-
-El generador produce 1.000 titulares, 1.500 vehículos, 20 estaciones y 50.000
-operaciones de junio a noviembre de 2026. Las 20 estaciones despachan durante los
-183 días; cada una tiene dos operadores históricos con sede fija y turnos simulados.
-Los 1.000 titulares participan en operaciones y no reciben cuentas web. Las 40
-identidades de operadores históricos quedan inactivas, sin credenciales utilizables;
-las cuatro cuentas de acceso se conservan. No se agrega una tabla de operadores:
-se reutilizan `usuario_sistema`, `rol`, `persona` y la estación asignada.
-Las alertas de ventas se calculan con PL/SQL, no se insertan manualmente.
-Son datos de laboratorio; los escenarios
-añaden otros registros identificados. Recrear ese lote **no recupera las ventas,
-reglas o revisiones introducidas después en Azure**. Para recuperar exactamente
-el estado de esa base se necesita su respaldo y una restauración verificada.
-
-Para recompilar únicamente los objetos de una base que ya tenga el modelo final,
-con clientes detenidos y respaldo previo, ejecutar como FUEL_APP:
-
-```sql
-@/workspace/sql/reinstalar_logica.sql
-```
-
-No añade columnas ni migra esquemas antiguos. No elimina operaciones, cambia
-contraseñas o recalcula las severidades de alertas históricas.
-
-## Flujo funcional
-
-El administrador crea una regla con alcance, umbral y vigencia. El operador
-cotiza y confirma una carga; el backend guarda la venta y llama al motor PL/SQL
-en la misma transacción. El auditor ve las alertas y sus evidencias al actualizarse
-la consulta cada cinco segundos mientras la pestaña está visible. El dashboard
-se actualiza aproximadamente cada minuto.
-
-La capacidad física bloquea una carga superior a la capacidad registrada. Una
-regla preventiva CAPACIDAD_TANQUE al 80% permite demostrar una alerta sin vender
-por encima del tanque. Pausar una regla conserva sus evidencias. La conciliación
-es medición física menos saldo teórico: un valor negativo indica faltante.
-
-Ver [Preparación de la demostración](sql/demo/README.md),
-[Indicadores](documentacion/dashboard-estaciones.md),
-[Arquitectura](documentacion/arquitectura.mmd) y [Publicación web](deploy/README.md).
+La generación requiere datos operativos vacíos y las cuatro cuentas iniciales.
+Las veinte cuentas de estación se crean después. Las ventas nuevas incrementan
+el total de operaciones y afectan los saldos; no se vuelve a ejecutar la carga.
 
 ## Pruebas
 
-Si el entorno todavía no está instalado:
+En el entorno virtual:
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r web/backend/requirements.txt
 pip install pytest httpx
-```
-
-Pruebas sin Oracle ni cambios en Azure:
-
-```bash
 PYTHONDONTWRITEBYTECODE=1 python -m pytest tests web/backend/tests -q -p no:cacheprovider
 node --test tests/*.cjs
 ```
 
-Las pruebas Oracle se omiten si no se configuró un esquema temporal. Con Docker
-local disponible, estos comandos crean y retiran cuentas TBD_MT_/TBD_MW_; nunca
-se deben dirigir al FUEL_APP compartido de Azure:
+Las pruebas unitarias y de API utilizan datos en memoria y conexiones sustituidas.
+Las pruebas de integración Oracle se omiten si no se configuró un esquema temporal.
+Con un contenedor Oracle local disponible:
 
 ```bash
 python scripts/probar_oracle_local.py motor
 python scripts/probar_oracle_local.py historico
 ```
 
-## Operación y evidencias
+Estos comandos crean y eliminan cuentas temporales `TBD_MT_` y `TBD_MW_`.
+Ejecutarlos únicamente contra el contenedor local de pruebas.
 
-Se conservan los servicios y scripts de respaldo, restauración y monitoreo. Las
-configuraciones privadas, claves SSH, datos del volumen, respaldos y evidencias
-locales están excluidos de Git.
+## Operación y paquetes
+
+Los respaldos, archivos privados, claves SSH y evidencias locales están excluidos
+de Git. El estado exacto de una base se recupera desde su respaldo; el generador
+no reconstruye las ventas ni las revisiones realizadas después de la carga inicial.
 
 ```bash
 python -m web.backend.evidencias_estaciones --desde 2026-06-01 --hasta 2026-11-30 --salida /tmp/tbd-estaciones.json
 python scripts/resumir_monitoreo.py --captura /ruta/infraestructura.jsonl --salida /tmp/tbd-monitoreo.json
 ```
 
-El primer comando es de lectura sobre Oracle; el segundo analiza capturas locales.
-Los resultados y la disponibilidad real se comprueban sobre la VM. La aprobación
-de pruebas locales no certifica la configuración de Azure.
+Para empaquetar el repositorio, incluidos los diagramas e informes versionados:
+
+```bash
+python scripts/empaquetar_entrega.py --perfil entrega --salida /tmp/tbd-entrega.tar.gz
+```
+
+Para trasladar únicamente los componentes web a la VM existente:
+
+```bash
+python scripts/empaquetar_entrega.py --perfil despliegue --salida /tmp/tbd-web-azure.tar.gz
+```
+
+Cada paquete incluye un comprobante SHA-256 y excluye credenciales, volúmenes,
+respaldos y evidencias locales. El perfil de despliegue conserva el
+`docker-compose.yml` y el `.env` administrativo de la VM. Los documentos
+almacenados fuera del repositorio no se incorporan al paquete.

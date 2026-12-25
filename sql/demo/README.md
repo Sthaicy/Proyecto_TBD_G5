@@ -1,4 +1,10 @@
-# Preparación de demostraciones
+# Casos aislados de prueba
+
+Estos scripts son opcionales. Añaden datos con prefijos DEF para comprobar
+condiciones específicas del motor en una base de laboratorio. No forman parte
+de la instalación ni son necesarios para registrar ventas o generar alertas.
+El flujo con las estaciones y vehículos del lote está en
+[Operación del sistema](../../documentacion/operacion.md).
 
 Ejecutar como FUEL_APP en FREEPDB1; las cuatro cuentas y el historial ya deben existir.
 Las reglas se crean desde la interfaz del administrador.
@@ -13,7 +19,7 @@ estación asignada al operador, vehículos por caso, precios y referencias sint�
 No cambia la estación de la cuenta, contraseñas o registros anteriores. Su repetición
 no repone stock, reinicia cargas ni cambia fechas de antecedentes.
 
-Para defender geolocalización y múltiples estaciones, **justo antes** de esas pruebas:
+Para los casos aislados de geolocalización y múltiples estaciones, justo antes de probarlos:
 
 ```sql
 @/workspace/sql/demo/preparar_trayectos.sql
@@ -35,7 +41,6 @@ GENERAR_ALERTA. Para las reglas con ventana, usar DEFENSA_24H.
 | LIMITE_VOLUMEN | DEF_VOL | 40 | DEFVOL1: 20 y 25 | Acumulado de 45 L sobre 40. |
 | LIMITE_FRECUENCIA | DEF_FRE | 1 | DEFFRE1: 10 y 10 | Dos cargas sobre el máximo de una. |
 | GEOLOCALIZACION | DEF_GEO | 1 | DEFGEO1: 10, después del antecedente | El intervalo debe ser menor al tiempo mínimo del trayecto. |
-| MAX_VEHICULOS | DEF_MAX | 1 | DEFMAX1: 10 | El titular posee dos vehículos vigentes. No requiere período. |
 | CAPACIDAD_ACUMULADA | DEF_ACU | 200 | DEFACU1: 45, 45 y 45 | 135 L sobre 120 L, el doble de 60. |
 | CONSUMO_ESPERADO | DEF_ESP | 50 | DEFESP1: 20 y 15 | 35 L sobre referencia de 20 más 50%: 30 L. |
 | CONCENTRACION_PROPIETARIO | DEF_CON | 40 | DEFCON1: 20; DEFCON2: 25 | 45 L del mismo titular en dos vehículos. |

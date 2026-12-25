@@ -1,22 +1,25 @@
 flowchart LR
-    subgraph PC[Equipo local de desarrollo]
-        Navegador[Navegador localhost:8000] --> Backend[FastAPI y frontend local]
-        Backend --> Tunel[SSH local 127.0.0.1:1523]
-        Copias[Respaldos externos en computadora]
+    subgraph Local[Equipo local]
+        NavegadorLocal[Navegador localhost:8000] --> BackendLocal[FastAPI local]
+        BackendLocal --> Tunel[Tunel SSH local 127.0.0.1:1523]
+        CopiasExternas[Copias externas de respaldo]
     end
-    subgraph Azure[VM Debian 12 en Azure]
+    Internet[Navegador remoto] -->|HTTPS 443| Proxy
+    subgraph Azure[VM Debian en Azure]
         SSH[SSH autorizado puerto 22] --> Listener[Listener local 127.0.0.1:1522]
         subgraph Docker[Docker Compose]
-            Listener --> Oracle[Oracle FREEPDB1 puerto 1521]
-            Oracle --> Volumen[Volumen persistente fuel-oracle-recuperado-20261210]
-            Scripts[sql y Datos_Oficiales montados en solo lectura] -. ejecución explícita .-> Oracle
+            Proxy[Caddy - despliegue web] --> BackendWeb[FastAPI - despliegue web]
+            BackendWeb -->|Red interna Docker| Oracle[Oracle FREEPDB1 puerto 1521]
+            Listener --> Oracle
+            Oracle --> Volumen[Volumen persistente ORACLE_DATA_VOLUME]
+            Scripts[sql y Datos_Oficiales en solo lectura] -. ejecucion administrativa .-> Oracle
         end
-        Monitor[fuel-monitor.service: Linux y Docker]
-        Backup[fuel-backup.timer y fuel-backup.service]
-        Backup --> Local[Copias físicas locales verificadas]
-        Local --> Reverso[Túnel SSH inverso 127.0.0.1:2222]
+        Monitor[Servicio de monitoreo Linux y Docker]
+        Backup[Servicio y temporizador de respaldo]
+        Backup --> CopiasLocales[Copias fisicas locales]
     end
     Tunel --> SSH
-    Reverso --> Copias
+    CopiasLocales -. transferencia configurada .-> CopiasExternas
     Oracle -. propietario .-> Owner[FUEL_APP]
-    Backend -. cuenta técnica .-> Runtime[FUEL_WEB]
+    BackendLocal -. cuenta de ejecucion .-> Runtime[FUEL_WEB]
+    BackendWeb -. cuenta de ejecucion .-> Runtime

@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 import time
+import re
 from datetime import datetime
 
 import pytest
@@ -185,14 +186,17 @@ def test_frontend_revalidates_html_and_updated_scripts(client):
     page = client.get('/')
     assert page.status_code == 200
     assert page.headers['Cache-Control'] == 'no-cache'
-    for asset in ('admin.js?v=9', 'operador.js?v=12', 'mapa.js?v=3',
-                  'indicadores-estaciones.js?v=2', 'app.js?v=13'):
-        assert f'src="{asset}"' in page.text
+    assets = re.findall(r'<script\b[^>]*\bsrc="([^"]+)"', page.text)
+    names = [asset.split('?', 1)[0] for asset in assets]
+    for name in ('admin.js', 'operador.js', 'mapa.js', 'indicadores-estaciones.js', 'app.js'):
+        assert names.count(name) == 1
+        asset = assets[names.index(name)]
+        assert re.fullmatch(re.escape(name) + r'\?v=\d+', asset)
         script = client.get('/' + asset)
         assert script.status_code == 200
         assert script.headers['Cache-Control'] == 'no-cache'
     assert 'X-Content-Type-Options' in page.headers
-    assert page.text.index('src="indicadores-estaciones.js?v=2"') < page.text.index('src="app.js?v=13"')
+    assert names.index('indicadores-estaciones.js') < names.index('app.js')
 
 
 @pytest.mark.parametrize('name', ['operador', 'supervisor', 'analista'])
@@ -742,7 +746,7 @@ def test_repeated_idempotency_key_returns_saved_sale_without_new_dispatch(client
     role('operador')
     datos = {'vehiculo': 1, 'cobro_confirmado': True, 'surtidor': 1, 'cantidad': '12.50', 'cotizacion': 'b' * 64,
              'idempotency_key': 'a' * 32}
-    fingerprint = main.huella_idempotencia(main.Carga(cobro_confirmado=True, **datos), 7)
+    fingerprint = main.huella_idempotencia(main.Carga(**datos), 7)
     conn = Connection(idempotent_rows=[venta_guardada(fingerprint)])
     with use_connection(conn):
         response = client.post('/api/cargas', headers=HEADERS, json=datos)
@@ -771,7 +775,7 @@ def test_concurrent_duplicate_insert_returns_committed_sale(client):
     role('operador')
     datos = {'vehiculo': 1, 'cobro_confirmado': True, 'surtidor': 1, 'cantidad': '12.50', 'cotizacion': 'a' * 64,
              'idempotency_key': 'a' * 32}
-    fingerprint = main.huella_idempotencia(main.Carga(cobro_confirmado=True, **datos), 7)
+    fingerprint = main.huella_idempotencia(main.Carga(**datos), 7)
     oracle_duplicate = main.oracledb.IntegrityError(SimpleNamespace(code=1))
     conn = Connection(idempotent_rows=[None, None, venta_guardada(fingerprint)],
                       insert_error=oracle_duplicate)
@@ -854,20 +858,24 @@ def test_dispatch_rejects_client_timestamp(client):
     assert response.status_code == 422
 
 
-def test_operator_can_register_new_vehicle_with_ruat(client):
-    role('operador', station=14); conn = Connection()
+@pytest.mark.parametrize('ruta', ['/api/admin/alta-vehiculo', '/api/operador/alta-vehiculo'])
+def test_administrator_can_register_new_vehicle_with_ruat(client, ruta):
+    role('administrador', station=None); conn = Connection()
     datos = dict(placa='AB-12', marca=1, categoria=2, uso=3, combustible=4, modelo='Modelo',
         anio=2026, capacidad='45.00', chasis='CH1', motor='MO1', ci='789456', nombres='Ana',
         apellidos='Prueba', inscripcion='RUAT-1')
     with use_connection(conn), patch.object(main.db, 'rows', side_effect=[[], [{'id': 4}], []]):
-        response = client.post('/api/operador/alta-vehiculo', headers=HEADERS, json=datos)
+        response = client.post(ruta, headers=HEADERS, json=datos)
     assert response.status_code == 201 and response.json() == {'placa': 'AB12'}
     assert any('INSERT INTO registro_ruat' in sql for sql in conn.sql)
     assert conn.commits == 1
 
 
-@pytest.mark.parametrize('ruta', ['/api/operador/alta-vehiculo/opciones', '/api/operador/alta-vehiculo'])
-def test_administrator_and_operator_can_access_vehicle_registration(client, ruta):
+@pytest.mark.parametrize('ruta', [
+    '/api/admin/alta-vehiculo/opciones', '/api/admin/alta-vehiculo',
+    '/api/operador/alta-vehiculo/opciones', '/api/operador/alta-vehiculo',
+])
+def test_operator_cannot_access_vehicle_registration(client, ruta):
     role('operador', station=14)
     with patch.object(main.db, 'connection') as connection:
         if ruta.endswith('opciones'):
@@ -879,7 +887,8 @@ def test_administrator_and_operator_can_access_vehicle_registration(client, ruta
                          nombres='Ana', apellidos='Prueba', inscripcion='RUAT-1')
             with patch.object(main.db, 'rows', return_value=[]):
                 response = client.post(ruta, json=datos, headers=HEADERS)
-    assert response.status_code == (200 if ruta.endswith('opciones') else 409)
+    assert response.status_code == 403
+    connection.assert_not_called()
 
 
 def test_operator_plate_lookup_only_uses_assigned_station(client):

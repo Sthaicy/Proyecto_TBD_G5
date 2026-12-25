@@ -40,13 +40,15 @@ Leaflet se sirve desde `web/frontend/leaflet`. El fondo cartográfico se descarg
 El bloque «Operación e inventario de estaciones» usa `/api/indicadores/estaciones`,
 con `desde`, `hasta`, `estacion` y `combustible`, independientemente de los filtros
 del mapa. Admite hasta 366 días. Presenta los tres indicadores de Sthaicy y los
-detalles de tanques y conciliación. Requiere `sql/reinstalar_logica.sql`.
+detalles de tanques y conciliación. Utiliza las vistas y permisos instalados
+con el modelo de la base.
 La conciliación expresa físico menos teórico a la fecha de la lectura. La apertura
 incluye movimientos anteriores, y el stock de tanques creados en el período aparece
 separado. Las consultas se ejecutan en una transacción de solo lectura consistente.
 El ranking de actividad muestra hasta 100 franjas; los totales de volumen y balance
 no se recortan a esas franjas. Los tres roles de consulta tienen acceso, no el operador.
-La reinstalación de vistas y permisos sobre el modelo final se ejecuta como FUEL_APP con `sql/reinstalar_logica.sql`.
+Si es necesario recompilar las vistas y permisos del modelo existente, ejecutar
+`sql/reinstalar_logica.sql` como FUEL_APP durante el mantenimiento planificado.
 
 ## Reproducción de resultados
 
