@@ -118,6 +118,7 @@ Ver [Operación del sistema](documentacion/operacion.md) e
 | `sql/verificar_sistema.sql` | Comprobación de estructura, restricciones, objetos y permisos. |
 | `sql/seguridad/` | Roles, perfiles, auditoría y comprobaciones de privilegios. |
 | `sql/diagnostico/` | Diagnóstico de indicadores. |
+| `sql/rendimiento/` | Comparación de consultas, planes ejecutados y mediciones antes/después. |
 | `sql/mantenimiento/` | Vaciado operativo, fuera de la instalación normal. |
 | `sql/demo/` | Casos aislados opcionales con datos DEF. No se requieren para operar. |
 | `Datos_Oficiales/` | Generación y verificación del lote sintético. |
@@ -161,6 +162,13 @@ python scripts/probar_oracle_local.py historico
 
 Estos comandos crean y eliminan cuentas temporales `TBD_MT_` y `TBD_MW_`.
 Ejecutarlos únicamente contra el contenedor local de pruebas.
+
+## Rendimiento SQL
+
+La [comparación del reporte diario de ventas](sql/rendimiento/README.md) mide dos
+consultas equivalentes sobre el mismo historial. Conserva resultados, tiempos,
+CPU, buffers y planes reales. Se ejecuta en una sesión administrativa dedicada
+sin cambiar datos, índices ni permisos del backend.
 
 ## Operación y paquetes
 
