@@ -10,7 +10,7 @@ function contexto(api) {
     return nodos.get(id);
   }};
   const ctx = vm.createContext({document:doc,usuarioActivo:{rol:'analista'},api,Option:function(t,v){this.value=v;},
-    formato:new Intl.NumberFormat('es-BO'),fechaVisible:x=>x.replace('T',' ').slice(0,16),
+    conservarLectura:fn=>fn(),formato:new Intl.NumberFormat('es-BO'),fechaVisible:x=>x.replace('T',' ').slice(0,16),
     tabla:(id,cols,rows)=>tablas.set(id,rows),Date,URLSearchParams});
   vm.runInContext(fs.readFileSync('web/frontend/indicadores-estaciones.js','utf8'),ctx);
   return {ctx,nodos,tablas};
@@ -31,4 +31,15 @@ test('una respuesta anterior a limpiar sesión no repuebla resultados',async()=>
   vm.runInContext('indicadoresEstaciones.limpiar()',c.ctx);resolver(respuesta());await espera;
   assert.equal(c.tablas.size,0);
   assert.equal(c.nodos.get('ie-resultados').hidden,true);
+});
+test('refrescar no oculta resultados y un corte nuevo sin cambios no reconstruye tablas',async()=>{
+  let resolver;
+  const c=contexto(()=>new Promise(r=>resolver=r));
+  const first=vm.runInContext('indicadoresEstaciones.cargar()',c.ctx);resolver(respuesta());await first;
+  const anterior=c.tablas.get('ie-volumen');
+  const second=vm.runInContext('indicadoresEstaciones.cargar()',c.ctx);
+  assert.equal(c.nodos.get('ie-resultados').hidden,false);
+  resolver({...respuesta(),corte:'2026-07-01T00:01:00'});await second;
+  assert.equal(c.tablas.get('ie-volumen'),anterior);
+  assert.match(c.nodos.get('ie-estado').textContent,/00:01/);
 });

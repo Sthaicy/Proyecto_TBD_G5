@@ -113,16 +113,16 @@ function renderizarGraficas({ tipos, propietarios, reglas }) {
   dibujar('grafica-tipo', alertas.length ? [{ unidad: '', filas: alertas }] : []);
 
   const porUnidad = new Map();
-  for (const [nombre, vehiculos, volumen, unidad] of propietarios) {
+  for (const [nombre, vehiculos, volumen, unidad, operaciones, primera, ultima, categorias] of propietarios) {
     const filas = porUnidad.get(unidad) ?? [];
     filas.push({
-      etiqueta: `${nombre} · ${vehiculos} vehículos`,
-      series: [{ valor: volumen, color: '' }],
+      etiqueta: `${nombre} · ${vehiculos} vehículos` + (categorias ? ` · ${categorias}` : ''),
+      series: [{ leyenda: primera && ultima ? `${primera.slice(0,10)} a ${ultima.slice(0,10)} · ${operaciones} operaciones · acumulado` : 'Total histórico acumulado', valor: volumen, color: '' }],
     });
     porUnidad.set(unidad, filas);
   }
   dibujar('grafica-propietario', [...porUnidad].map(([unidad, filas]) => ({
-    titulo: `Mayores volúmenes en ${unidad}`,
+    titulo: `Total histórico · mayores volúmenes en ${unidad}`,
     unidad,
     filas: filas.slice(0, 6),
   })));

@@ -3,9 +3,6 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-import pytest
-from fastapi import HTTPException
-
 from web.backend.admin_operaciones import Regla
 from web.backend.main import resumen_evaluacion
 from web.backend.tarifas_despacho import cotizar
@@ -21,13 +18,19 @@ def test_resumen_distingue_alertas_y_falta_de_referencia():
     assert all(call.kwargs == {'tx': 42} for call in cur.execute.call_args_list)
 
 
-def test_capacidad_se_bloquea_aunque_no_haya_regla_de_alerta():
-    ctx = dict(unidad='L', capacidad=60)
-    with patch('web.backend.tarifas_despacho.db.rows', return_value=[ctx]) as rows:
-        with pytest.raises(HTTPException) as e:
-            cotizar(None, SimpleNamespace(vehiculo=1, surtidor=2, cantidad=Decimal('60.01')), 3)
-    assert e.value.status_code == 409
-    assert rows.call_count == 1  # Ni cotiza precios ni guarda un detalle parcial.
+def test_exceso_capacidad_se_cotiza_sin_bloquear_evaluacion_posterior():
+    ctx = dict(unidad='L', capacidad=60, categoria=1, uso=1, departamento=1,
+               zona='URBANA', combustible=1, persona=2, beneficio=None,
+               huella_id=None, limite_perfil=90)
+    precios = [dict(codigo='INTERNACIONAL', id=2, tarifa=2, precio_bs=8)]
+    with patch('web.backend.tarifas_despacho.db.rows', side_effect=[
+        [ctx], [], [dict(cantidad=0)], precios
+    ]):
+        contexto, quote = cotizar(None, SimpleNamespace(vehiculo=1, surtidor=2,
+            cantidad=Decimal('60.01')), 3)
+    assert contexto['capacidad'] == 60
+    assert quote['tramos'][0]['cantidad'] == Decimal('60.01')
+    assert quote['total_bs'] == Decimal('480.08')
 
 
 def test_alcance_se_puede_configurar_y_vaciar_expresamente():

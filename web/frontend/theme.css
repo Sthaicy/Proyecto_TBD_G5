@@ -1,0 +1,81 @@
+/* Optional theme over the committed SIRA design. No layout redesign. */
+.theme-toggle { display:inline-flex; align-items:center; justify-content:center; gap:.5rem; flex:none; padding:.45rem .65rem; width:auto; min-width:2.75rem; min-height:2.75rem; margin:0; font-size:.75rem; color:var(--ink); background:var(--surface); border-color:var(--line); }
+.theme-toggle svg { width:18px; height:18px; flex:none; }
+.theme-toggle .switch-track { width:28px; height:16px; border-radius:20px; background:var(--muted); padding:2px; }
+.theme-toggle .switch-track::after { content:""; display:block; width:12px; height:12px; border-radius:50%; background:var(--panel); }
+[data-theme="dark"] .theme-toggle .switch-track { background:var(--accent); }
+[data-theme="dark"] .theme-toggle .switch-track::after { transform:translateX(12px); }
+.access-form { position:relative; padding-top:5rem; }
+.access-form > .theme-toggle { position:absolute; top:1rem; right:1rem; }
+/* These guards are part of the stable periodic refresh behavior. */
+#dashboard { overflow-anchor:none; }
+#analitica-aviso, #ie-estado { min-height:1.5em; }
+#historico-periodo, #propietarios-periodo, #resumen-metricas { color:var(--muted); font-size:.83rem; }
+@media(max-width:600px) { .top .theme-label { display:none; } }
+@media print { .theme-toggle { display:none; } }
+
+:root[data-theme="dark"] {
+  color-scheme:dark; color:#e8eef5; background:#0b111b;
+  --panel:#101b29; --surface:#162333; --ink:#e8eef5; --muted:#adbdcd;
+  --accent:#55d6c1; --line:#304155;
+  --estado-pendiente:#e8b75e; --estado-revision:#86b4ef;
+  --estado-confirmada:#55d6c1; --estado-descartada:#98a9bb; --estado-atendida:#a3c5e4;
+}
+:root[data-theme="dark"] body { background:#0b111b; color:var(--ink); }
+:root[data-theme="dark"] :is(.card,.access-form,.top,.modal) { background:var(--panel); color:var(--ink); border-color:var(--line); }
+:root[data-theme="dark"] :is(h1,h2,h3,.section-head h1,.card h2,.card h3,.access-heading h2,.context-brand,.session strong,.metric strong,#historico-titulo,.modal-head h2,.detail-grid dd,.chart-donut strong,.cobro-tarjeta>strong,.access-signature strong) { color:var(--ink); }
+:root[data-theme="dark"] :is(.muted,.section-head p,.contexto,.session small,.access-note,.access-signature span,.chart-unit,.chart-value,.detail-grid dt,.cobro-tarjeta>span,.cobro-tarjeta small) { color:var(--muted); }
+:root[data-theme="dark"] label { color:#c8d5e3; }
+:root[data-theme="dark"] :is(button,input,select,textarea) { background-color:var(--surface); color:var(--ink); border-color:#60768a; }
+:root[data-theme="dark"] input::placeholder,:root[data-theme="dark"] textarea::placeholder { color:#a0b0c0; }
+:root[data-theme="dark"] :is(input,select,textarea):disabled { background:#14202d; color:#8fa2b5; }
+:root[data-theme="dark"] button:not(:disabled):hover { background:#25394b; border-color:#62778b; }
+:root[data-theme="dark"] button.primary { color:#092720; background:var(--accent); border-color:var(--accent); }
+:root[data-theme="dark"] button.primary:not(:disabled):hover { background:#82e4d3; border-color:#82e4d3; }
+:root[data-theme="dark"] :is(input,select,textarea):focus { border-color:var(--accent); }
+:root[data-theme="dark"] .sidebar nav button { background:transparent; border-color:transparent; color:#c0d2df; }
+:root[data-theme="dark"] .sidebar nav button:not(:disabled):hover { background:#ffffff0c; color:#fff; }
+:root[data-theme="dark"] .sidebar nav button[aria-current="page"] { background:#19ddc319; color:#53f0da; }
+:root[data-theme="dark"] .top .sign-out { background:var(--panel); color:var(--ink); border-color:var(--line); }
+:root[data-theme="dark"] .top .sign-out:not(:disabled):hover { background:var(--surface); color:var(--ink); }
+:root[data-theme="dark"] .avatar { color:#94ecdd; background:#183d40; border-color:#2a6060; }
+:root[data-theme="dark"] .workspace-actions .subtle { background:var(--panel); }
+:root[data-theme="dark"] :is(.card form:has(.filter-actions),.card .filter-form,#ie-filtros,.detail-grid>div,#revision,#asignacion-responsable,.cobro-tarjeta) { background:var(--surface); border-color:var(--line); }
+:root[data-theme="dark"] :is(.modal-head,.card details,.access-signature,.table-wrap) { border-color:var(--line); }
+:root[data-theme="dark"] th { background:#1b2b3d; color:#c9d7e5; }
+:root[data-theme="dark"] :is(th,td) { border-color:#293a4c; }
+:root[data-theme="dark"] td { color:#d3deea; }
+:root[data-theme="dark"] tbody tr { background:var(--panel); }
+:root[data-theme="dark"] tbody tr:nth-child(even) { background:#132131; }
+:root[data-theme="dark"] tbody tr:hover,:root[data-theme="dark"] tbody tr:focus-within { background:#20374a; }
+:root[data-theme="dark"] th .table-sort { background:transparent; border-color:transparent; color:inherit; }
+:root[data-theme="dark"] th .table-sort:hover,:root[data-theme="dark"] th .table-sort:focus-visible { background:#25394b; color:var(--ink); }
+:root[data-theme="dark"] :is(a,.table-link,summary,.access-heading .eyebrow) { color:#87dfd1; }
+:root[data-theme="dark"] .table-link { background:transparent; }
+:root[data-theme="dark"] .badge[data-tone="pending"],:root[data-theme="dark"] .badge[data-tone="medium"] { background:#413322; color:#f3cd86; }
+:root[data-theme="dark"] .badge[data-tone="high"] { background:#482830; color:#ffb0b9; }
+:root[data-theme="dark"] .badge[data-tone="confirmed"],:root[data-theme="dark"] .badge[data-tone="active"] { background:#173d35; color:#98e4c5; }
+:root[data-theme="dark"] .badge[data-tone="inactive"] { background:#2a3543; color:#c0cedc; }
+:root[data-theme="dark"] .empty { background:var(--surface); color:var(--muted); border-color:#52677b; }
+:root[data-theme="dark"] :is(.error,[data-error="true"]) { color:#ffb3bd; }
+:root[data-theme="dark"] :is(.cupo-disponible,#campos-despacho label:has(input[type="checkbox"])) { background:#18312e; border-color:#34554e; color:#c4e4de; }
+:root[data-theme="dark"] .despacho-resultado:not(:empty) { background:#18372d; color:#a9ebca; border-color:#38674f; }
+:root[data-theme="dark"] .despacho-resultado[data-aviso="true"] { background:#3a3020; color:#f2d69b; border-color:#76603d; }
+:root[data-theme="dark"] .despacho-grid .card>h2::before { color:#94ecdd; background:#183d40; }
+:root[data-theme="dark"] .chart-track { background:#2a3c50; }
+:root[data-theme="dark"] .chart-fill { background:#55bdae; }
+:root[data-theme="dark"] .chart-operaciones { background:#8db4d9; }
+:root[data-theme="dark"] .chart-pendiente { background:var(--estado-pendiente); }
+:root[data-theme="dark"] .chart-revision { background:var(--estado-revision); }
+:root[data-theme="dark"] .chart-confirmada { background:var(--estado-confirmada); }
+:root[data-theme="dark"] .chart-descartada { background:var(--estado-descartada); }
+:root[data-theme="dark"] .chart-atendida { background:var(--estado-atendida); }
+:root[data-theme="dark"] #comparativa text { fill:var(--muted); }
+:root[data-theme="dark"] #comparativa svg polyline { stroke:var(--accent); }
+:root[data-theme="dark"] #comparativa circle { fill:#fb7185; }
+:root[data-theme="dark"] #mapa-bolivia { border-color:var(--line); }
+:root[data-theme="dark"] :is(.leaflet-popup-content-wrapper,.leaflet-popup-tip) { background:var(--panel); color:var(--ink); }
+:root[data-theme="dark"] #mapa-bolivia .leaflet-control-zoom a { background:#f7f9fb; color:#102638; }
+:root[data-theme="dark"] button[id*="export"] { background:#18312e; color:#9ae5d7; border-color:#34554e; }
+
+:root[data-theme="dark"] .section-head h1::before { color:var(--muted); }

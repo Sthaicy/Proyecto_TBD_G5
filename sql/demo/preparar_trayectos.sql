@@ -26,8 +26,8 @@ BEGIN
     AND(rr.fecha_fin IS NULL OR rr.fecha_fin>CURRENT_DATE);
    fecha:=LOCALTIMESTAMP-INTERVAL '5' SECOND;
    INSERT INTO transaccion(id_surtidor,id_persona,id_usuario,tipo_transaccion,fecha_hora,estado,
-    estado_despacho,idempotency_key,idempotency_fingerprint) VALUES(pump,persona_id,actor,'CARGA_VEHICULAR',fecha,
-    'APROBADA','DESPACHADA','DEF-ORIGEN-'||caso.placa,
+    estado_despacho,origen_registro,idempotency_key,idempotency_fingerprint) VALUES(pump,persona_id,actor,'CARGA_VEHICULAR',fecha,
+    'APROBADA','DESPACHADA','IMPORTACION','DEF-ORIGEN-'||caso.placa,
     -- Marcador exclusivo de importación; estas claves no se reutilizan desde la API.
     RPAD('IMPORTACION-DEF-ORIGEN-'||caso.placa,64,'_')) RETURNING id_transaccion INTO tx;
    INSERT INTO carga_vehicular(id_transaccion,id_vehiculo) VALUES(tx,veh);

@@ -803,20 +803,25 @@ def test_insufficient_tank_stock_rejects_dispatch_before_writing(client):
     cotizar.assert_not_called()
 
 
-def test_dispatch_over_capacity_is_rejected_before_any_insert(client):
+@pytest.mark.parametrize('alertas', [0, 1])
+def test_dispatch_over_capacity_is_saved_and_evaluated(client, alertas):
     role('operador'); conn = Connection()
-    contexto = {'capacidad': 20, 'beneficio': None, 'unidad': 'L', 'combustible': 1, 'persona': 2}
+    ctx, quote = cobro_prueba()
+    ctx.update(capacidad=20, unidad='L')
+    quote['tramos'][0].update(cantidad=20.01, monto_bs=74.84)
+    quote['total_bs'] = 74.84
     datos = {'vehiculo': 1, 'cobro_confirmado': True, 'surtidor': 1, 'cantidad': '20.01'}
-    with use_connection(conn), patch.object(main.db, 'rows', return_value=[contexto]), \
-         patch.object(main, 'evaluar') as motor:
-        quote = client.post('/api/cargas/cotizacion', headers=HEADERS, json=datos)
+    with use_connection(conn), patch.object(main, 'cotizar', return_value=(ctx, quote)), \
+         patch.object(main.db, 'rows', return_value=[{'total': alertas}]), \
+         patch.object(main, 'evaluar', return_value=alertas) as motor:
         response = client.post('/api/cargas', headers=HEADERS,
             json={**datos, 'cotizacion': 'a'*64, 'idempotency_key': 'a'*32})
-    assert quote.status_code == response.status_code == 409
-    assert 'capacidad' in response.json()['detail']
-    assert conn.commits == 0
-    assert not any(sql.startswith('INSERT') for sql in conn.sql)
-    motor.assert_not_called()
+    assert response.status_code == 201
+    assert response.json()['exceso_capacidad'] is True
+    assert response.json()['alerta_capacidad'] is bool(alertas)
+    assert conn.commits == 1
+    assert any(sql.startswith('INSERT INTO carga_vehicular') for sql in conn.sql)
+    motor.assert_called_once()
 
 
 def test_rule_pause_keeps_alerts_and_audits_actor(client):
@@ -1107,3 +1112,24 @@ def test_local_runner_binds_only_loopback(monkeypatch):
     with patch('uvicorn.run') as start:
         run.main()
     start.assert_called_once_with('web.backend.main:app', host='127.0.0.1', port=8000, workers=1)
+
+
+def test_dashboard_historico_expone_periodo_y_contexto_del_volumen(client):
+    role('supervisor')
+    inicio, fin = datetime(2026, 6, 1, 8), datetime(2026, 11, 30, 20)
+    propietario = dict(nombre='Titular de prueba', vehiculos=2, volumen=15000,
+                       unidad='L', operaciones=60, primera=inicio, ultima=fin, categorias='AUTOMOVIL, TRACTOCAMION')
+    with use_connection(Connection()), patch.object(main.db, 'rows', side_effect=[
+        [dict(cargas=60, pendientes=0, operaciones=0, desde=inicio, hasta=fin)],
+        [], [], [propietario],
+    ]) as consultas:
+        response = client.get('/api/dashboard')
+    assert response.status_code == 200
+    datos = response.json()
+    assert datos['periodo'] == {'desde': inicio.isoformat(), 'hasta': fin.isoformat()}
+    assert datos['propietarios'][0] == ['Titular de prueba', 2, 15000, 'L', 60,
+                                      inicio.isoformat(), fin.isoformat(), 'AUTOMOVIL, TRACTOCAMION']
+    assert set(datos['totales']) == {'cargas', 'pendientes', 'operaciones'}
+    sql = consultas.call_args_list[-1].args[1]
+    assert 'COUNT(DISTINCT t.id_transaccion)' in sql
+    assert 'AND EXISTS' in sql  # A RUAT history must not multiply detail quantities.

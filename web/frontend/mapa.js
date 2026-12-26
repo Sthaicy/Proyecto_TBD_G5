@@ -15,6 +15,7 @@ const territorio = (() => {
   const fecha = d => d.toISOString().slice(0, 10);
   const inicio = [[-22.9, -69.7], [-9.6, -57.4]];
   let seguirHoy = true, mapaCentrado = false;
+  let firmaDatos;
   let mapa, puntos, estaciones = [], estacion, bomba = '', datos, ultimaConsulta, version = 0, versionMapa = 0;
   const opcion = (nombre, valor) => new Option(nombre, valor);
 
@@ -108,7 +109,7 @@ const territorio = (() => {
       const dia = fecha(d);
       dias.push([dia, reales.get(dia) ?? 0, normal, alertas.get(dia) ?? 0]);
     }
-    tabla('serie-tabla', ['Día', 'Real', 'Promedio previo', 'Alertas del ámbito'], filas.length ?
+    tabla('serie-tabla', ['Día', 'Abastecido (' + unidad + ')', 'Promedio previo (' + unidad + '/día)', 'Alertas del ámbito'], filas.length ?
       dias.map(([d, r, n, a]) => [d, formato.format(r), n === null ? 'Sin referencia' : formato.format(n), a]) : []);
     if (!filas.length) { grafico.textContent = 'Sin despachos para comparar.'; return; }
     const max = Math.max(1, normal ?? 0, ...dias.map(d => d[1]));
@@ -135,7 +136,7 @@ const territorio = (() => {
     trazo('text', {x: 720, y: 162, 'text-anchor': 'end'}, datos.hasta);
     const leyenda = document.createElement('p');
     leyenda.className = 'muted';
-    leyenda.textContent = 'Verde turquesa: real (' + unidad + '). Rojo: días con alertas en la selección. ' +
+    leyenda.textContent = 'Verde turquesa: abastecido (' + unidad + '). Rojo: días con alertas en la selección. ' +
       (normal === null ? 'Sin historial previo para calcular la referencia.' : 'Ámbar: promedio previo de ' + formato.format(normal) + ' ' + unidad + '.');
     grafico.append(svg, leyenda);
   }
@@ -145,6 +146,7 @@ const territorio = (() => {
       .reduce((s,a) => s+a.total,0);
     const kpis = [['Despachos del período', datos.kpis.despachos], ['Alertas del período aún activas', pendientes],
       ['Despachos con alerta', datos.kpis.observadas]];
+    nodo('resumen-metricas').textContent = `${estacion?.nombre || 'Todas las estaciones'} · ${datos.desde} a ${datos.hasta} (Bolivia)` + (bomba ? ' · surtidor seleccionado' : '') + '. Una operación puede tener varias alertas; sus fechas de generación pueden diferir de la fecha del despacho.';
     nodo('totales').replaceChildren(...kpis.map(([nombre, valor]) => {
       const card = document.createElement('div');
       card.className = 'card metric';
@@ -188,12 +190,13 @@ const territorio = (() => {
     nodo('mapa-recientes').hidden = usuarioActivo.rol === 'analista';
     tabla('mapa-operaciones', ['Fecha','Operación','Surtidor','Combustible','Despacho','Alertas'], datos.operaciones.map(o =>
       [fechaVisible(o.fecha),o.id,o.surtidor,o.combustible,insignia(o.estado),o.alertas]));
-    tabla('mapa-cilindradas',['Día','Categoría','Cilindrada (cc)','Real','Unidad'],datos.cilindradas.map(c =>
+    tabla('mapa-cilindradas',['Día','Categoría','Cilindrada (cc)','Abastecido','Unidad'],datos.cilindradas.map(c =>
       [c.dia.slice(0,10),c.categoria,c.cilindrada,formato.format(c.real),c.unidad]));
-    tabla('mapa-categorias',['Categoría','Combustible','Unidad','Real comparable','Esperado','Real sin referencia'],
+    tabla('mapa-categorias',['Categoría','Combustible','Unidad','Abastecido comparable','Referencia','Abastecido sin referencia'],
       datos.categorias.map(c => [c.categoria,c.combustible,c.unidad,
         formato.format(c.real_comparable ?? 0),formato.format(c.esperado ?? 0),formato.format(c.sin_referencia ?? 0)]));
     nodo('mapa-ver-alertas').hidden = !estacion || usuarioActivo.rol === 'analista';
+    nodo('analitica-periodo').textContent = `Del ${datos.desde} al ${datos.hasta}, ambos incluidos (Bolivia). Los indicadores marcados como nacionales incluyen todas las estaciones, incluso al seleccionar una en el mapa.`;
     nodo('analitica-datos').hidden = false;
   }
 
@@ -213,7 +216,7 @@ const territorio = (() => {
     const turno = ++version;
     nodo('analitica-reintentar').hidden = true;
     nodo('analitica-aviso').textContent = 'Consultando Oracle…';
-    nodo('historico-titulo').hidden = nodo('historico-nacional').hidden = Boolean(estacion);
+    nodo('historico-periodo').hidden = nodo('historico-titulo').hidden = nodo('historico-nacional').hidden = Boolean(estacion);
     nodo('analisis-dashboard').hidden = Boolean(estacion) || usuarioActivo.rol !== 'administrador';
     nodo('volver-mapa').hidden = nodo('mapa-local').hidden = nodo('selector-bomba').hidden = !estacion;
     nodo('alcance-mapa').textContent = estacion?.nombre || 'Análisis nacional';
@@ -223,24 +226,28 @@ const territorio = (() => {
     if (!seguirHoy && nodo('mapa-hasta').value) params.set('hasta',nodo('mapa-hasta').value);
     if (estacion) params.set('estacion',estacion.id);
     if (bomba) params.set('surtidor',bomba);
-    if (params.toString() !== ultimaConsulta) {
+    const consulta = params.toString();
+    const sesion = usuarioActivo;
+    if (consulta !== ultimaConsulta) {
+      firmaDatos = undefined;
       nodo('analitica-datos').hidden = true;
       nodo('totales').replaceChildren();
     }
     try {
       const result = await api('dashboard/analisis?' + params);
-      if (turno !== version) return;
+      if (turno !== version || sesion !== usuarioActivo || panelActivo !== 'dashboard') return;
+      const firma = JSON.stringify(result);
+      const cambiado = firma !== firmaDatos || consulta !== ultimaConsulta;
       datos = result;
       nodo('mapa-hasta').value = datos.hasta;
-      params.set('hasta', datos.hasta);
-      ultimaConsulta = params.toString();
-      render();
+      ultimaConsulta = consulta;
+      if (cambiado) conservarLectura(render);
+      firmaDatos = firma;
       nodo('analitica-aviso').textContent = '';
     } catch (error) {
-      if (turno !== version) return;
-      nodo('analitica-datos').hidden = true;
-      nodo('totales').replaceChildren();
-      nodo('analitica-aviso').textContent = error.message;
+      if (turno !== version || sesion !== usuarioActivo) return;
+      // Retain the last successful result and say that it could not be refreshed.
+      nodo('analitica-aviso').textContent = 'No se pudo actualizar; los resultados visibles conservan el último corte. ' + error.message;
       nodo('analitica-reintentar').hidden = false;
     }
   }
@@ -250,19 +257,16 @@ const territorio = (() => {
     try {
       const result = await api('dashboard/estaciones');
       if (turno !== versionMapa || panelActivo !== 'dashboard') return;
+      const cambioMapa = !mapa || JSON.stringify(estaciones) !== JSON.stringify(result);
       estaciones = result;
       estacion = estaciones.find(e => e.id === estacion?.id);
       if (!estacion) bomba = '';
       iniciarMapa();
-      dibujarMapa();
+      if (cambioMapa) dibujarMapa();
       await cargarDetalle();
     } catch (e) {
       if (turno !== versionMapa) return;
-      estaciones = [];
-      puntos?.clearLayers();
-      nodo('mapa-estacion').replaceChildren();
-      nodo('mapa-resumen').textContent = e.message + ' Usa Actualizar datos para reintentar.';
-      nodo('analitica-datos').hidden = true;
+      nodo('mapa-resumen').textContent = 'No se pudo actualizar el mapa. ' + e.message + ' Usa Actualizar datos para reintentar; se conserva la última consulta disponible.';
     }
   }
 
@@ -273,7 +277,7 @@ const territorio = (() => {
   }
   function limpiar() {
     ampliar(false);
-    version++; versionMapa++; seguirHoy = true;
+    version++; versionMapa++; seguirHoy = true; firmaDatos = undefined;
     estacion = datos = ultimaConsulta = undefined; estaciones = []; bomba = '';
     mapa?.remove(); mapa = puntos = null;
     nodo('mapa-buscar').value = nodo('mapa-riesgo').value = nodo('mapa-hasta').value = '';
@@ -286,6 +290,7 @@ const territorio = (() => {
       'indicador-actividad','indicador-vehiculos','indicador-capacidad-doble',
       'mapa-bombas','mapa-operaciones','mapa-cilindradas','mapa-categorias']) nodo(id).replaceChildren();
     nodo('regla-operaciones-modo').value = 'principal';
+    nodo('resumen-metricas').textContent = '';
     nodo('alcance-mapa').textContent = 'Análisis nacional';
     for (const id of ['ficha-mapa','analitica-aviso','mapa-resumen','mapa-aviso']) nodo(id).textContent = '';
     limpiarFiltroAlertas();

@@ -758,7 +758,10 @@ def dashboard(account=Depends(user)):
     with db.connection() as conn:
         totals = db.rows(conn, '''SELECT (SELECT COUNT(*) FROM transaccion WHERE tipo_transaccion='CARGA_VEHICULAR') cargas,
             (SELECT COUNT(*) FROM alerta WHERE estado='PENDIENTE') pendientes,
-            (SELECT COUNT(DISTINCT id_transaccion) FROM alerta) operaciones FROM dual''')[0]
+            (SELECT COUNT(DISTINCT id_transaccion) FROM alerta) operaciones,
+            (SELECT MIN(fecha_hora) FROM transaccion WHERE tipo_transaccion='CARGA_VEHICULAR' AND estado_despacho='DESPACHADA') desde,
+            (SELECT MAX(fecha_hora) FROM transaccion WHERE tipo_transaccion='CARGA_VEHICULAR' AND estado_despacho='DESPACHADA') hasta
+            FROM dual''')[0]
         tipos = db.rows(conn, '''SELECT tr.codigo tipo,a.nivel,a.estado,COUNT(*) total FROM alerta a
             JOIN regla r ON r.id_regla=a.id_regla JOIN tipo_regla tr ON tr.id_tipo_regla=r.id_tipo_regla
             GROUP BY tr.codigo,a.nivel,a.estado ORDER BY tr.codigo,a.nivel,a.estado''')
@@ -766,9 +769,14 @@ def dashboard(account=Depends(user)):
             FROM alerta a JOIN regla r ON r.id_regla=a.id_regla GROUP BY r.id_regla,r.descripcion ORDER BY r.id_regla''')
         propietarios = db.rows(conn, '''WITH volumenes AS (
             SELECT p.id_persona,p.nombres||' '||p.apellidos nombre,
-                COUNT(DISTINCT cv.id_vehiculo) vehiculos,SUM(d.cantidad) volumen,um.simbolo unidad
+                COUNT(DISTINCT cv.id_vehiculo) vehiculos,SUM(d.cantidad) volumen,um.simbolo unidad,
+                COUNT(DISTINCT t.id_transaccion) operaciones,MIN(t.fecha_hora) primera,MAX(t.fecha_hora) ultima,
+                LISTAGG(DISTINCT tv.nombre, ', ') WITHIN GROUP (ORDER BY tv.nombre) categorias
             FROM transaccion t JOIN carga_vehicular cv ON cv.id_transaccion=t.id_transaccion
             JOIN persona p ON p.id_persona=t.id_persona JOIN detalle_transaccion d ON d.id_transaccion=t.id_transaccion
+            LEFT JOIN vehiculo v ON v.id_vehiculo=cv.id_vehiculo
+            LEFT JOIN ficha_aduana f ON f.id_ficha=v.id_ficha
+            LEFT JOIN tipo_vehiculo tv ON tv.id_tipo_vehiculo=f.id_tipo_vehiculo
             JOIN combustible c ON c.id_combustible=d.id_combustible JOIN unidad_medida um ON um.id_unidad=c.id_unidad
             WHERE t.estado_despacho='DESPACHADA'
               AND EXISTS (
@@ -778,16 +786,17 @@ def dashboard(account=Depends(user)):
               )
             GROUP BY p.id_persona,p.nombres,p.apellidos,um.simbolo HAVING COUNT(DISTINCT cv.id_vehiculo)>1
         ), ordenados AS (
-            SELECT nombre,vehiculos,volumen,unidad,
+            SELECT nombre,vehiculos,volumen,unidad,operaciones,primera,ultima,categorias,
                 ROW_NUMBER() OVER (PARTITION BY unidad ORDER BY volumen DESC,id_persona) posicion
             FROM volumenes
         )
         SELECT CASE WHEN :estadistico=1 THEN 'Propietario '||TO_CHAR(posicion) ELSE nombre END nombre,
-               vehiculos,volumen,unidad FROM ordenados
+               vehiculos,volumen,unidad,operaciones,primera,ultima,categorias FROM ordenados
         WHERE posicion<=100 ORDER BY unidad,posicion''', estadistico=int(account['rol']=='analista'))
-    return {'totales': totals, 'tipos': [[r['tipo'],r['nivel'],r['estado'],r['total']] for r in tipos],
+    periodo = {'desde': totals.pop('desde', None), 'hasta': totals.pop('hasta', None)}
+    return {'totales': totals, 'periodo': periodo, 'tipos': [[r['tipo'],r['nivel'],r['estado'],r['total']] for r in tipos],
         'reglas': [[r['nombre'] or str(r['id_regla']),r['total'],r['operaciones']] for r in reglas],
-        'propietarios': [[r['nombre'],r['vehiculos'],r['volumen'],r['unidad']] for r in propietarios]}
+        'propietarios': [[r['nombre'],r['vehiculos'],r['volumen'],r['unidad'],r['operaciones'],r['primera'],r['ultima'],r['categorias']] for r in propietarios]}
 
 
 

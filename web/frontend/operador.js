@@ -148,7 +148,7 @@ function actualizarMonto() {
   const cantidad = input.valueAsNumber;
   el('unidad-oferta').textContent = oferta ? `Unidad: ${oferta.unidad}` : '';
   const aviso = oferta?.capacidad && cantidad > oferta.capacidad
-    ? `La cantidad supera la capacidad registrada de ${formato.format(oferta.capacidad)} L. El despacho será rechazado.` : '';
+    ? `La cantidad supera la capacidad registrada de ${formato.format(oferta.capacidad)} L. Puedes registrar la venta. El exceso será evaluado por las reglas activas de alertas.` : '';
   el('alerta-capacidad').textContent = aviso;
   const boton = el('registro').querySelector('[type="submit"]');
   boton.disabled = true;

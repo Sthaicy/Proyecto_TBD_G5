@@ -599,7 +599,7 @@ async function editarAdmin(id, fila, versionar = false) {
     ayuda.textContent = 'Alertas: GENERAR_ALERTA conserva la venta y notifica. Volumen: litros; frecuencia/estaciones/vehículos: conteo; capacidad: porcentaje (200 = doble); consumo esperado: porcentaje adicional (50 = +50%); geolocalización: factor del tiempo mínimo (1 = 100%). Selecciona período para reglas temporales. CUPO_SUBVENCIONADO usa COBRAR_EXCEDENTE y período de 7 días; si no hay regla particular se aplica el cupo por tipo y cilindrada.';
     grid.append(ayuda);
     const politicas = {
-      CAPACIDAD_TANQUE: ['Porcentaje de capacidad por carga', 'Ejemplo: 80 alerta por encima del 80%. Superar el 100% se bloquea antes de despachar.', false],
+      CAPACIDAD_TANQUE: ['Porcentaje de capacidad por carga', 'Ejemplo: 80 alerta por encima del 80%. 100 alerta cuando una venta supera la capacidad registrada; conserva la operación para revisión.', false],
       LIMITE_VOLUMEN: ['Litros acumulados', 'Ejemplo: 40 L en 24 horas; alerta al superar 40, no al igualarlo.', true],
       LIMITE_FRECUENCIA: ['Número de cargas', 'Ejemplo: 1; la segunda carga en la ventana genera alerta.', true],
       MAX_VEHICULOS: ['Número de vehículos del titular', 'Cuenta titularidades vigentes, no vehículos utilizados durante un período.', false],

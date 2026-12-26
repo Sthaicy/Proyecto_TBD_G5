@@ -1,7 +1,8 @@
 'use strict';
 
 const indicadoresEstaciones = (() => {
-  let version = 0, catalogosListos = false, seguirHoy = true;
+  let ultimoEstado = '';
+  let version = 0, catalogosListos = false, seguirHoy = true, firmaDatos;
   const nodo = id => document.getElementById(id);
   const dias = ['Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo'];
   const camposBalance = ['estacion','combustible','unidad','apertura','inicial_periodo','recibido','vendido','ajustes','cierre'];
@@ -16,10 +17,14 @@ const indicadoresEstaciones = (() => {
       if (v && !(seguirHoy && ['desde','hasta'].includes(campo))) params.set(campo,v);
     }
     nodo('ie-estado').textContent = 'Consultando indicadores de estaciones…';
-    nodo('ie-resultados').hidden = true;
     try {
       const datos = await api('indicadores/estaciones?' + params);
       if (turno !== version || sesion !== usuarioActivo) return;
+      const {corte, ...contenido} = datos;
+      const firma = JSON.stringify(contenido);
+      const estadoCorte = 'Corte exclusivo: ' + fechaVisible(corte) +
+        ' (Bolivia). Los tres indicadores usan los mismos filtros y una lectura consistente.';
+      if (firma === firmaDatos) { ultimoEstado = estadoCorte; nodo('ie-estado').textContent = estadoCorte; return; }
       if (!catalogosListos) {
         for (const [campo, lista] of [['estacion',datos.catalogos.estaciones],['combustible',datos.catalogos.combustibles]]) {
           const seleccionado = nodo('ie-' + campo).value;
@@ -31,6 +36,7 @@ const indicadoresEstaciones = (() => {
       nodo('ie-desde').value = datos.inicio.slice(0,10);
       nodo('ie-hasta').value = datos.corte.slice(0,10) > nodo('ie-desde').value && datos.corte.slice(11,19) === '00:00:00'
         ? new Date(Date.parse(datos.corte + 'Z') - 86400000).toISOString().slice(0,10) : datos.corte.slice(0,10);
+      conservarLectura(() => {
       tabla('ie-volumen',['Estación','Combustible','Unidad','Operaciones','Volumen despachado','Importe (Bs)'],
         datos.volumen.map(x => [x.estacion,x.combustible,x.unidad,x.operaciones,valor(x.volumen),valor(x.monto_bs)]));
       tabla('ie-balance',['Estación','Combustible','Unidad','Saldo de apertura','Inicial en período','Recibido','Vendido','Ajustes','Saldo al corte'],
@@ -43,15 +49,17 @@ const indicadoresEstaciones = (() => {
       tabla('ie-conciliacion',['Estación','Tanque','Combustible','Unidad','Fecha de medición','Medido','Teórico a la medición','Diferencia física − teórica'],
         datos.conciliacion.map(x => [x.estacion,x.tanque,x.combustible,x.unidad,fechaVisible(x.fecha_medicion),
           valor(x.medicion),valor(x.teorico_a_medicion),valor(x.diferencia)]), 'No hay mediciones en el período seleccionado.');
-      nodo('ie-estado').textContent = 'Corte exclusivo: ' + fechaVisible(datos.corte) +
-        ' (Bolivia). Los tres indicadores usan los mismos filtros y una lectura consistente.';
+      nodo('ie-estado').textContent = estadoCorte;
       nodo('ie-resultados').hidden = false;
+      });
+      firmaDatos = firma;
+      ultimoEstado = nodo('ie-estado').textContent;
     } catch (error) {
-      if (turno === version && sesion === usuarioActivo) nodo('ie-estado').textContent = error.message;
+      if (turno === version && sesion === usuarioActivo) nodo('ie-estado').textContent = 'No se pudo actualizar; los resultados visibles conservan el último corte. ' + error.message;
     }
   }
   function limpiar() {
-    version++; catalogosListos = false; seguirHoy = true;
+    version++; firmaDatos = undefined; ultimoEstado = ''; catalogosListos = false; seguirHoy = true;
     nodo('ie-filtros').reset();
     nodo('ie-estacion').replaceChildren(new Option('Todos',''));
     nodo('ie-combustible').replaceChildren(new Option('Todos',''));

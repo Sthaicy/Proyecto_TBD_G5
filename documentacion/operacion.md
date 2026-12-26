@@ -20,8 +20,9 @@ Dos pestañas del mismo perfil comparten la sesión.
 6. Confirmar el cobro y registrar la venta.
 7. Conservar el ID devuelto y comprobar la operación en el historial.
 
-La fecha se asigna en el servidor. Si los litros superan la capacidad física o el
-stock disponible, la venta se rechaza. Si falla la evaluación de reglas, tampoco
+La fecha se asigna en el servidor. Superar la capacidad registrada no bloquea la venta:
+el motor PL/SQL evalúa la operación y genera una alerta si existe una regla activa
+aplicable. El stock insuficiente sí rechaza la venta. Si falla la evaluación de reglas, tampoco
 se confirma la venta. Un reintento con la misma clave de idempotencia devuelve
 la operación guardada sin duplicar el despacho.
 

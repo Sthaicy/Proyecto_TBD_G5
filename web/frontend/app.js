@@ -99,6 +99,7 @@ const paginasTabla = new Map();
 
 function tabla(id, columnas, filas, vacio = 'Sin registros para mostrar.', abrir = null) {
   const destino = el(id);
+  const desplazamiento = destino.querySelector?.('.table-wrap')?.scrollLeft ?? 0;
   const wrapper = document.createElement('div');
   wrapper.className = 'table-wrap';
   wrapper.tabIndex = 0;
@@ -140,6 +141,8 @@ function tabla(id, columnas, filas, vacio = 'Sin registros para mostrar.', abrir
   const siguiente = botonAdmin('Siguiente', () => cambiar(1));
   controles.append(anterior, info, siguiente);
   let orden, ascendente;
+  const anteriorOrden = anteriorEstado?.orden;
+  const anteriorAscendente = anteriorEstado?.ascendente;
   const mostrar = () => {
     estadoTabla.pagina = pagina;
     const remoto = estadoTabla.remoto;
@@ -184,6 +187,7 @@ function tabla(id, columnas, filas, vacio = 'Sin registros para mostrar.', abrir
       const button = botonAdmin(text, () => {
         ascendente = orden === indice ? !ascendente : true;
         orden = indice;
+        estadoTabla.orden = orden; estadoTabla.ascendente = ascendente;
         for (const header of head.cells) header.removeAttribute('aria-sort');
         th.setAttribute('aria-sort', ascendente ? 'ascending' : 'descending');
         ordenadas.sort((a, b) => {
@@ -205,12 +209,18 @@ function tabla(id, columnas, filas, vacio = 'Sin registros para mostrar.', abrir
   const estadoTabla = { pagina, firma, remoto: null, actualizar: mostrar,
     ir: destino => { pagina = Math.max(0, Math.min(destino, Math.max(0, Math.floor((filas.length - 1) / tamano)))); mostrar(); } };
   paginasTabla.set(id, estadoTabla);
+  if (anteriorOrden !== undefined && anteriorOrden < head.cells.length) {
+    head.cells[anteriorOrden].children[0]?.onclick();
+    if (!anteriorAscendente) head.cells[anteriorOrden].children[0]?.onclick();
+    pagina = Math.min(anteriorEstado.pagina, Math.max(0, Math.floor((filas.length - 1) / tamano)));
+  }
   mostrar();
   wrapper.append(table);
   if (!filas.length) {
     const aviso = document.createElement('p'); aviso.className = 'empty'; aviso.textContent = vacio;
     destino.replaceChildren(aviso, controles);
   } else destino.replaceChildren(wrapper, controles);
+  wrapper.scrollLeft = desplazamiento;
 }
 
 function paginacion(id, offset, cantidad, cargar, acumulada = false) {
@@ -389,21 +399,53 @@ async function mostrarDetalle(alerta) {
   }
 }
 
+// Compensate only a synchronous render: never restore an old scroll position
+// after a network wait, when the reader may already have moved somewhere else.
+function conservarLectura(actualizar) {
+  if (panelActivo !== 'dashboard') return actualizar();
+  const limite = Math.max(0, document.querySelector('.top')?.getBoundingClientRect().bottom ?? 0) + 12;
+  const candidatos = [...document.querySelectorAll('#dashboard .card, #dashboard [id]')]
+    .filter(n => n.getClientRects().length && n.getBoundingClientRect().bottom > limite);
+  const ancla = candidatos.filter(n => n.getBoundingClientRect().top <= limite).sort((a,b) => b.getBoundingClientRect().top - a.getBoundingClientRect().top)[0] || candidatos[0];
+  const arriba = ancla?.getBoundingClientRect().top;
+  actualizar();
+  if (ancla?.isConnected && ancla.getClientRects().length) {
+    const cambio = ancla.getBoundingClientRect().top - arriba;
+    if (Math.abs(cambio) > 1) window.scrollBy({top: cambio, behavior: 'instant'});
+  }
+}
+
 async function cargarDashboard() {
   proximoDashboard = Date.now() + intervaloDashboardMs;
   await Promise.all([cargarHistorico(), territorio.cargar(), indicadoresEstaciones.cargar()]);
 }
 
+let historicoSesion, historicoFirma, historicoVersion = 0;
 async function cargarHistorico() {
+  const solicitud = ++historicoVersion;
   const sesion = usuarioActivo;
   const datos = await api('dashboard');
-  if (sesion !== usuarioActivo) return;
-  tabla('por-tipo', ['Tipo', 'Nivel', 'Estado', 'Alertas'],
-    datos.tipos.map(([tipo, nivel, estado, total]) => [tipo, insignia(nivel), insignia(estado), formato.format(total)]));
-  tabla('por-propietario', ['Propietario', 'Vehículos abastecidos', 'Volumen', 'Unidad'],
-    datos.propietarios.map(([nombre, vehiculos, volumen, unidad]) => [nombre, vehiculos, formato.format(volumen), unidad]));
-  tabla('por-regla', ['Regla', 'Alertas', 'Operaciones distintas'], datos.reglas);
-  renderizarGraficas(datos);
+  if (solicitud !== historicoVersion || sesion !== usuarioActivo || panelActivo !== 'dashboard') return;
+  const firma = JSON.stringify(datos);
+  if (sesion === historicoSesion && firma === historicoFirma) return;
+  conservarLectura(() => {
+    const dia = fecha => fecha ? fecha.slice(0,10).split('-').reverse().join('/') : '—';
+    const periodo = datos.periodo;
+    el('historico-periodo').textContent = periodo?.desde && periodo?.hasta
+      ? `Todo el historial nacional. Abastecimientos registrados del ${dia(periodo.desde)} al ${dia(periodo.hasta)} (Bolivia). Las alertas y reglas incluyen todo su historial. Estos bloques no usan los filtros superiores.`
+      : 'Todo el historial nacional. Sin abastecimientos despachados registrados.';
+    el('propietarios-periodo').textContent = 'Cada fila indica primera y última carga, operaciones y promedio por día calendario entre ambas fechas. Un volumen alto requiere revisar vehículos, fechas y operaciones; por sí solo no demuestra una irregularidad.';
+    tabla('por-tipo', ['Tipo', 'Nivel', 'Estado', 'Alertas'],
+      datos.tipos.map(([tipo, nivel, estado, total]) => [tipo, insignia(nivel), insignia(estado), total]));
+    tabla('por-propietario', ['Propietario', 'Vehículos abastecidos', 'Categorías de vehículos', 'Volumen acumulado', 'Unidad', 'Operaciones', 'Primera carga', 'Última carga', 'Promedio diario (unidad/día)'],
+      datos.propietarios.map(([nombre, vehiculos, volumen, unidad, operaciones, primera, ultima, categorias]) => {
+        const dias = primera && ultima ? Math.round((Date.parse(ultima.slice(0,10)) - Date.parse(primera.slice(0,10))) / 86400000) + 1 : 0;
+        return [nombre, vehiculos, categorias || 'Sin categoría registrada', volumen, unidad, operaciones ?? '—', dia(primera), dia(ultima), dias ? Number((volumen / dias).toFixed(2)) : '—'];
+      }));
+    tabla('por-regla', ['Regla', 'Alertas', 'Operaciones distintas'], datos.reglas);
+    renderizarGraficas(datos);
+  });
+  historicoSesion = sesion; historicoFirma = firma;
 }
 
 function mostrarEstadoCuenta(texto = '', error = false) {
@@ -552,9 +594,14 @@ async function ejecutar(action) {
 function submit(id, action) {
   el(id).addEventListener('submit', async event => {
     event.preventDefault();
-    const button = event.currentTarget.querySelector('button[type="submit"]');
+    const form = event.currentTarget;
+    const button = form.querySelector('button[type="submit"]');
     if (button.disabled) return;
+    const originalLabel = button.textContent;
     button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    form.setAttribute('aria-busy', 'true');
+    button.textContent = id === 'login' ? 'Ingresando…' : 'Procesando…';
     mensaje();
     try {
       await action(new FormData(event.currentTarget));
@@ -564,6 +611,9 @@ function submit(id, action) {
       else mensaje(error.message, true);
     } finally {
       button.disabled = false;
+      button.removeAttribute('aria-busy');
+      form.removeAttribute('aria-busy');
+      button.textContent = originalLabel;
     }
   });
 }
@@ -655,7 +705,9 @@ setInterval(async () => {
       !['supervisor', 'analista', 'administrador'].includes(sesion.rol)) return;
   if (!['alertas', 'dashboard'].includes(panelActivo)) return;
   const panel = panelActivo;
-  if (panel === 'dashboard' && Date.now() < proximoDashboard) return;
+  if (panel === 'dashboard' && (Date.now() < proximoDashboard ||
+      document.activeElement?.matches('input,select,textarea') ||
+      document.activeElement?.closest('.table-wrap,.table-pagination') || document.querySelector('dialog[open]'))) return;
   actualizandoAutomatico = true;
   try {
     if (panel === 'alertas') await cargarAlertas(false, consultaAlertas, true);

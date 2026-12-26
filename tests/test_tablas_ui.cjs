@@ -96,3 +96,12 @@ test('un último bloque vacío permite regresar en vez de perder la navegación'
   await e.nodes.get('a').children[1].children[0].onclick();
   assert.equal(e.nodes.get('a').children[1].children[1].textContent,'Registros 91–100');
 });
+test('datos nuevos conservan orden descendente y página elegidos al refrescar',()=>{
+  const e=entorno();e.tabla('a',['Placa','Volumen'],filas(23));
+  const node=e.nodes.get('a');
+  const sort=node.children[0].children[0].children[0].children[0].cells[1].children[0];
+  sort.onclick();sort.onclick();node.children[1].children[2].onclick();
+  const changed=filas(24);e.tabla('a',['Placa','Volumen'],changed);
+  assert.match(node.children[1].children[1].textContent,/11–20/);
+  assert.equal(body(node).children[0].children[1].children[0],'14');
+});
