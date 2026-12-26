@@ -128,14 +128,14 @@ const territorio = (() => {
       trazo('line', {x1: 65, x2: 720, y1: y(v), y2: y(v), stroke: '#DCE3EC'});
       trazo('text', {x: 58, y: y(v) + 4, 'text-anchor': 'end'}, formato.format(v));
     }
-    trazo('polyline', {points: dias.map((d,i) => x(i) + ',' + y(d[1])).join(' '), fill: 'none', stroke: '#165B96', 'stroke-width': 3});
+    trazo('polyline', {points: dias.map((d,i) => x(i) + ',' + y(d[1])).join(' '), fill: 'none', stroke: '#088779', 'stroke-width': 3});
     if (normal !== null) trazo('line', {x1: 65, x2: 720, y1: y(normal), y2: y(normal), stroke: '#B45309', 'stroke-width': 2, 'stroke-dasharray': '6 4'});
     dias.forEach((d,i) => { if (d[3]) trazo('circle', {cx: x(i), cy: y(d[1]), r: 3, fill: '#B91C1C'}); });
     trazo('text', {x: 65, y: 162}, datos.desde);
     trazo('text', {x: 720, y: 162, 'text-anchor': 'end'}, datos.hasta);
     const leyenda = document.createElement('p');
     leyenda.className = 'muted';
-    leyenda.textContent = 'Azul: real (' + unidad + '). Rojo: días con alertas en la selección. ' +
+    leyenda.textContent = 'Verde turquesa: real (' + unidad + '). Rojo: días con alertas en la selección. ' +
       (normal === null ? 'Sin historial previo para calcular la referencia.' : 'Ámbar: promedio previo de ' + formato.format(normal) + ' ' + unidad + '.');
     grafico.append(svg, leyenda);
   }

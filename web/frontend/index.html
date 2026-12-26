@@ -3,13 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Control de combustible</title>
+  <title>SIRA · Información y revisión del abastecimiento</title>
+  <meta name="theme-color" content="#071c31">
+  <meta name="description" content="SIRA, Sistema de Información y Revisión del Abastecimiento. Registro de operaciones, análisis y seguimiento de alertas.">
+  <link rel="icon" type="image/png" href="assets/sira-symbol.png">
+  <link rel="preload" href="assets/noto-sans-regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css?v=4">
   <link rel="stylesheet" href="charts.css">
   <link rel="stylesheet" href="leaflet/leaflet.css">
   <link rel="stylesheet" href="mapa.css">
+  <link rel="stylesheet" href="sira.css?v=1">
   <script defer src="leaflet/leaflet.js"></script>
-  <script defer src="mapa.js?v=4"></script>
+  <script defer src="mapa.js?v=5"></script>
   <script defer src="charts.js"></script>
   <script defer src="admin.js?v=10"></script>
   <script defer src="operador.js?v=14"></script>
@@ -19,50 +24,77 @@
 <body>
   <main id="acceso" class="access">
     <div class="access-brand">
-      <div class="brand-mark" aria-hidden="true"></div>
-      <h1>Control de<br>combustible</h1>
-      <p>Registro de abastecimientos, seguimiento de alertas e indicadores de operación.</p>
+      <div class="access-identity">
+        <span class="brand-symbol"><img src="assets/sira-symbol.png" alt="" width="72" height="72"></span>
+        <div><strong class="wordmark">SIRA</strong><span class="brand-caption">Información para decidir</span></div>
+      </div>
+      <div class="access-intro">
+        <p class="eyebrow">CONTROL Y TRAZABILIDAD</p>
+        <h1>Una visión clara <br>del abastecimiento.</h1>
+        <p class="access-full-name">Sistema de Información y Revisión del Abastecimiento</p>
+        <p class="access-description">Cada operación conectada. Cada alerta, con evidencia. Toda la información en un mismo lugar.</p>
+      </div>
+      <div class="access-flow" aria-label="Registro, análisis y revisión">
+        <span><b>01</b> Registro</span><span><b>02</b> Análisis</span><span><b>03</b> Revisión</span>
+      </div>
     </div>
     <div class="access-form">
-      <h2>Iniciar sesión</h2>
+      <div class="access-heading">
+        <p class="eyebrow">BIENVENIDO A SIRA</p>
+        <h2>Iniciar sesión</h2>
+        <p>Ingresa a tu espacio de trabajo.</p>
+      </div>
       <form id="login">
-        <label>Usuario <input name="usuario" autocomplete="username" maxlength="40" required></label>
-        <label>Contraseña <input name="clave" type="password" autocomplete="current-password" maxlength="128" required></label>
+        <label>Usuario <input name="usuario" autocomplete="username" maxlength="40" placeholder="Tu nombre de usuario" required></label>
+        <label>Contraseña <input name="clave" type="password" autocomplete="current-password" maxlength="128" placeholder="Ingresa tu contraseña" required></label>
         <p id="error-acceso" class="error" role="alert"></p>
-        <button class="primary" type="submit">Ingresar</button>
+        <button class="primary" type="submit">Ingresar al sistema</button>
       </form>
+      <p class="access-note">Tu cuenta habilita las herramientas de tu perfil asignado.</p>
+      <div class="access-signature"><strong>SIRA</strong><span>Información · Revisión · Abastecimiento</span></div>
     </div>
   </main>
 
   <div id="aplicacion" class="shell" hidden>
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true"></div>
-        <strong>Control de combustible</strong>
+        <span class="brand-symbol"><img src="assets/sira-symbol.png" alt="Símbolo de SIRA" width="44" height="44"></span>
+        <div><strong class="wordmark">SIRA</strong><small>Gestión del abastecimiento</small></div>
       </div>
       <nav aria-label="Secciones">
-        <button type="button" data-panel="despacho">Registrar abastecimiento</button>
-        <button type="button" data-panel="consulta-vehiculo">Consultar vehículo</button>
-        <button type="button" data-panel="consulta-propietario">Consultar propietario</button>
+        <div class="nav-group"><span class="nav-label">Vista general</span>
         <button type="button" data-panel="dashboard">Dashboard</button>
+        </div>
+        <div class="nav-group"><span class="nav-label">Operación</span>
+        <button type="button" data-panel="despacho">Registrar abastecimiento</button>
         <button type="button" data-panel="cargas">Abastecimientos</button>
         <button type="button" data-panel="inventario">Inventario</button>
+        </div>
+        <div class="nav-group"><span class="nav-label">Directorios</span>
+        <button type="button" data-panel="consulta-vehiculo">Consultar vehículo</button>
+        <button type="button" data-panel="consulta-propietario">Consultar propietario</button>
         <button type="button" data-panel="estaciones">Estaciones</button>
         <button type="button" data-panel="vehiculos">Vehículos</button>
         <button type="button" data-panel="propietarios">Propietarios</button>
+        <button type="button" data-panel="directorio">Usuarios</button>
+        </div>
+        <div class="nav-group"><span class="nav-label">Supervisión</span>
         <button type="button" data-panel="alertas">Alertas</button>
         <button type="button" data-panel="reportes">Reportes</button>
         <button type="button" data-panel="auditoria">Auditoría</button>
         <button type="button" data-panel="accesos_web">Accesos web</button>
+        </div>
+        <div class="nav-group"><span class="nav-label">Configuración</span>
         <button type="button" data-panel="reglas">Reglas</button>
         <button type="button" data-panel="precios">Precios</button>
-        <button type="button" data-panel="directorio">Usuarios</button>
+        </div>
       </nav>
+      <div class="sidebar-footer"><span class="brand-dot" aria-hidden="true"></span><p>Información y revisión<br>del abastecimiento</p></div>
     </aside>
 
     <div class="workspace">
       <header class="top">
-        <span id="contexto" class="contexto"></span>
+        <div class="workspace-context"><span class="context-brand">SIRA</span><span class="context-divider" aria-hidden="true">/</span><span id="contexto" class="contexto"></span></div>
         <div id="sesion" class="session">
           <span id="iniciales" class="avatar" aria-hidden="true"></span>
           <div><strong id="usuario-activo"></strong><small id="rol-activo"></small></div>
@@ -81,6 +113,20 @@
             <p id="actualizacion-dashboard" class="muted" role="status"></p>
           </div>
           <div class="cards" id="totales"></div>
+          <article id="territorio" class="card territorio">
+            <div class="map-heading"><h2>Estaciones de Bolivia</h2><div>
+              <button id="centrar-mapa" type="button">Centrar Bolivia</button>
+              <button id="ampliar-mapa" type="button" aria-expanded="false">Ampliar mapa</button>
+            </div></div>
+            <div class="fields">
+              <label>Buscar estación o municipio<input id="mapa-buscar" type="search"></label>
+              <label>Alertas activas<select id="mapa-riesgo"><option value="">Todas</option><option value="alta">Altas o críticas</option><option value="media">Otras activas</option><option value="normal">Sin alertas activas</option></select></label>
+              <label>Seleccionar estación<select id="mapa-estacion"><option value="">Vista general</option></select></label>
+            </div>
+            <div id="mapa-bolivia" aria-label="Mapa de estaciones en Bolivia"></div>
+            <small>Arrastra para recorrer el mapa. Usa la rueda o haz doble clic sobre la zona que quieras ampliar.</small>
+            <p class="muted" id="mapa-resumen" role="status"></p><p id="mapa-aviso" role="status"></p>
+          </article>
           <article class="card" aria-labelledby="ie-titulo">
             <h2 id="ie-titulo">Operación e inventario de estaciones</h2>
             <form id="ie-filtros" class="fields">
@@ -103,20 +149,6 @@
               <h3>3. Días y horarios de mayor actividad · hasta 100 franjas</h3><div id="ie-actividad"></div>
 
             </div>
-          </article>
-          <article id="territorio" class="card territorio">
-            <div class="map-heading"><h2>Estaciones de Bolivia</h2><div>
-              <button id="centrar-mapa" type="button">Centrar Bolivia</button>
-              <button id="ampliar-mapa" type="button" aria-expanded="false">Ampliar mapa</button>
-            </div></div>
-            <div class="fields">
-              <label>Buscar estación o municipio<input id="mapa-buscar" type="search"></label>
-              <label>Alertas activas<select id="mapa-riesgo"><option value="">Todas</option><option value="alta">Altas o críticas</option><option value="media">Otras activas</option><option value="normal">Sin alertas activas</option></select></label>
-              <label>Seleccionar estación<select id="mapa-estacion"><option value="">Vista general</option></select></label>
-            </div>
-            <div id="mapa-bolivia" aria-label="Mapa de estaciones en Bolivia"></div>
-            <small>Arrastra para recorrer el mapa. Usa la rueda o haz doble clic sobre la zona que quieras ampliar.</small>
-            <p class="muted" id="mapa-resumen" role="status"></p><p id="mapa-aviso" role="status"></p>
           </article>
           <article class="card territorio">
             <div class="map-heading"><h2 id="alcance-mapa">Análisis nacional</h2><button id="volver-mapa" hidden>Ver vista general</button></div>
@@ -221,7 +253,7 @@
         </section>
 
         <section id="despacho" aria-labelledby="titulo-despacho" hidden>
-          <div class="section-head"><h1 id="titulo-despacho" tabindex="-1">Registrar abastecimiento</h1></div>
+          <div class="section-head"><h1 id="titulo-despacho" tabindex="-1">Registrar abastecimiento</h1><p>Identifica el vehículo, revisa la cotización y confirma la venta.</p></div>
           <div class="despacho-grid">
             <article class="card">
               <h2>Vehículo y titular vigente</h2>
