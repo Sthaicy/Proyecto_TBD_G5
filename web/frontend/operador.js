@@ -145,11 +145,7 @@ function actualizarMonto() {
   cotizacionDespacho = null;
   const oferta = ofertaSeleccionada();
   const input = el('registro').elements.cantidad;
-  const cantidad = input.valueAsNumber;
   el('unidad-oferta').textContent = oferta ? `Unidad: ${oferta.unidad}` : '';
-  const aviso = oferta?.capacidad && cantidad > oferta.capacidad
-    ? `La cantidad supera la capacidad registrada de ${formato.format(oferta.capacidad)} L. Puedes registrar la venta. El exceso será evaluado por las reglas activas de alertas.` : '';
-  el('alerta-capacidad').textContent = aviso;
   const boton = el('registro').querySelector('[type="submit"]');
   boton.disabled = true;
   const monto = el('monto-despacho');
@@ -235,16 +231,7 @@ async function registrarDespacho() {
     quitarClaveIdempotencia(cobro);
     const estado = el('resultado-despacho');
     estado.dataset.aviso = 'false';
-    const capacidad = resultado.alerta_capacidad
-      ? 'Exceso de capacidad aceptado y marcado para fiscalización.'
-      : resultado.exceso_capacidad
-        ? 'Exceso de capacidad aceptado, pero la regla activa no generó alerta de fiscalización.'
-        : '';
-    const tipos = (resultado.alertas || []).map(a => `${a.tipo} (${a.nivel})`).join(', ');
-    const pendientes = (resultado.no_evaluables || []).map(a => `${a.tipo}: ${a.motivo}`).join(' · ');
-    estado.textContent = `Cobro confirmado por el operador. Venta ${resultado.id} guardada. ${capacidad} Total: ${formatoBs.format(resultado.monto_bs)} Bs. Alertas: ${resultado.alertas_generadas ?? 0}. `
-      + (tipos ? `Detectadas: ${tipos}. ` : 'Sin alertas en esta venta. ')
-      + (pendientes ? `Reglas sin evaluar: ${pendientes}` : '');
+    estado.textContent = `Venta ${resultado.id} registrada. Total cobrado: ${formatoBs.format(resultado.monto_bs)} Bs.`;
     el('registro').elements.cantidad.value = '';
     actualizarMonto();
   } catch (error) {
