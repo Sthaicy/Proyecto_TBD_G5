@@ -83,7 +83,7 @@ const territorio = (() => {
       }
       marca.on('mouseover', () => marca.setRadius(11)).on('mouseout', () => marca.setRadius(elegido ? 10 : 7));
     }
-    nodo('mapa-resumen').textContent = visibles.length + ' estaciones · Verde: sin alertas activas. Ámbar: otras activas. Rojo: altas o críticas.';
+    nodo('mapa-resumen').textContent = visibles.length + ' estaciones · Riesgo: bajo / medio / alto';
   }
 
   function seleccionar(e) {
@@ -142,11 +142,12 @@ const territorio = (() => {
   }
 
   function render() {
+    resumenIndicadores.render(datos, estacion ? estacion.nombre + (bomba ? ' · surtidor' : '') : 'Nacional');
     const pendientes = datos.alertas.filter(a => ['PENDIENTE','EN_REVISION','CONFIRMADA'].includes(a.estado))
       .reduce((s,a) => s+a.total,0);
     const kpis = [['Despachos del período', datos.kpis.despachos], ['Alertas del período aún activas', pendientes],
       ['Despachos con alerta', datos.kpis.observadas]];
-    nodo('resumen-metricas').textContent = `${estacion?.nombre || 'Todas las estaciones'} · ${datos.desde} a ${datos.hasta} (Bolivia)` + (bomba ? ' · surtidor seleccionado' : '') + '. Una operación puede tener varias alertas; sus fechas de generación pueden diferir de la fecha del despacho.';
+    nodo('resumen-metricas').textContent = `${estacion?.nombre || 'Todas las estaciones'} · ${datos.desde} a ${datos.hasta} (Bolivia)` + (bomba ? ' · surtidor seleccionado' : '');
     nodo('totales').replaceChildren(...kpis.map(([nombre, valor]) => {
       const card = document.createElement('div');
       card.className = 'card metric';
@@ -196,7 +197,7 @@ const territorio = (() => {
       datos.categorias.map(c => [c.categoria,c.combustible,c.unidad,
         formato.format(c.real_comparable ?? 0),formato.format(c.esperado ?? 0),formato.format(c.sin_referencia ?? 0)]));
     nodo('mapa-ver-alertas').hidden = !estacion || usuarioActivo.rol === 'analista';
-    nodo('analitica-periodo').textContent = `Del ${datos.desde} al ${datos.hasta}, ambos incluidos (Bolivia). Los indicadores marcados como nacionales incluyen todas las estaciones, incluso al seleccionar una en el mapa.`;
+    nodo('analitica-periodo').textContent = `${datos.desde} — ${datos.hasta} · Bolivia`;
     nodo('analitica-datos').hidden = false;
   }
 
@@ -246,6 +247,7 @@ const territorio = (() => {
       nodo('analitica-aviso').textContent = '';
     } catch (error) {
       if (turno !== version || sesion !== usuarioActivo) return;
+      resumenIndicadores.error();
       // Retain the last successful result and say that it could not be refreshed.
       nodo('analitica-aviso').textContent = 'No se pudo actualizar; los resultados visibles conservan el último corte. ' + error.message;
       nodo('analitica-reintentar').hidden = false;
@@ -266,6 +268,7 @@ const territorio = (() => {
       await cargarDetalle();
     } catch (e) {
       if (turno !== versionMapa) return;
+      resumenIndicadores.error();
       nodo('mapa-resumen').textContent = 'No se pudo actualizar el mapa. ' + e.message + ' Usa Actualizar datos para reintentar; se conserva la última consulta disponible.';
     }
   }
@@ -277,6 +280,7 @@ const territorio = (() => {
   }
   function limpiar() {
     ampliar(false);
+    resumenIndicadores.limpiar();
     version++; versionMapa++; seguirHoy = true; firmaDatos = undefined;
     estacion = datos = ultimaConsulta = undefined; estaciones = []; bomba = '';
     mapa?.remove(); mapa = puntos = null;

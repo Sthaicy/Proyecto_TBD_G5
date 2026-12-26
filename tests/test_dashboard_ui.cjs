@@ -11,7 +11,7 @@ function analytics(api) {
   };
   nodo('mapa-dias').value = '30'; nodo('analitica-datos').hidden = true;
   const context = vm.createContext({nodo,api,URLSearchParams,JSON,
-    usuarioActivo: {rol:'supervisor'},panelActivo:'dashboard',conservarLectura:fn=>fn(),renders:0});
+    resumenIndicadores:{error(){}},usuarioActivo: {rol:'supervisor'},panelActivo:'dashboard',conservarLectura:fn=>fn(),renders:0});
   vm.runInContext(`let version=0, seguirHoy=true, estacion, bomba='', ultimaConsulta, firmaDatos, datos;
     function render(){renders++;nodo('analitica-datos').hidden=false;}`,context);
   const source=fs.readFileSync('web/frontend/mapa.js','utf8');

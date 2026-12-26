@@ -432,9 +432,9 @@ async function cargarHistorico() {
     const dia = fecha => fecha ? fecha.slice(0,10).split('-').reverse().join('/') : '—';
     const periodo = datos.periodo;
     el('historico-periodo').textContent = periodo?.desde && periodo?.hasta
-      ? `Todo el historial nacional. Abastecimientos registrados del ${dia(periodo.desde)} al ${dia(periodo.hasta)} (Bolivia). Las alertas y reglas incluyen todo su historial. Estos bloques no usan los filtros superiores.`
+      ? `Histórico nacional · ${dia(periodo.desde)} — ${dia(periodo.hasta)} · Bolivia`
       : 'Todo el historial nacional. Sin abastecimientos despachados registrados.';
-    el('propietarios-periodo').textContent = 'Cada fila indica primera y última carga, operaciones y promedio por día calendario entre ambas fechas. Un volumen alto requiere revisar vehículos, fechas y operaciones; por sí solo no demuestra una irregularidad.';
+    el('propietarios-periodo').textContent = 'Acumulado por titular · promedio por día calendario entre la primera y última carga.';
     tabla('por-tipo', ['Tipo', 'Nivel', 'Estado', 'Alertas'],
       datos.tipos.map(([tipo, nivel, estado, total]) => [tipo, insignia(nivel), insignia(estado), total]));
     tabla('por-propietario', ['Propietario', 'Vehículos abastecidos', 'Categorías de vehículos', 'Volumen acumulado', 'Unidad', 'Operaciones', 'Primera carga', 'Última carga', 'Promedio diario (unidad/día)'],

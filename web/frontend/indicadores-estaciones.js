@@ -22,8 +22,7 @@ const indicadoresEstaciones = (() => {
       if (turno !== version || sesion !== usuarioActivo) return;
       const {corte, ...contenido} = datos;
       const firma = JSON.stringify(contenido);
-      const estadoCorte = 'Corte exclusivo: ' + fechaVisible(corte) +
-        ' (Bolivia). Los tres indicadores usan los mismos filtros y una lectura consistente.';
+      const estadoCorte = 'Corte: ' + fechaVisible(corte) + ' · Bolivia (exclusivo)';
       if (firma === firmaDatos) { ultimoEstado = estadoCorte; nodo('ie-estado').textContent = estadoCorte; return; }
       if (!catalogosListos) {
         for (const [campo, lista] of [['estacion',datos.catalogos.estaciones],['combustible',datos.catalogos.combustibles]]) {

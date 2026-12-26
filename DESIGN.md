@@ -10,3 +10,7 @@
 
 ## Tokens
 Modo claro: superficies #f3f6f9 / #ffffff / #f1f5f8, texto #142b3e, secundario #506375, acento #087c70. Modo oscuro: superficies #0b111b / #101b29 / #162333; texto #e8eef5, secundario #adbdcd, acento #55d6c1. Preferencia persistida en el navegador; claro por defecto. Bordes #304155, radio 12 px; espaciado 4, 8, 12, 16, 24, 32 px. Un solo sistema de controles para todas las pantallas.
+
+
+## Panorama y operación
+Se conserva la estructura existente y se agregan degradados discretos a superficies, cabecera y métricas en ambos temas. El dashboard abre con nueve gráficos del período: alertas por estado, propietarios, reglas, estaciones, inventario, actividad, vehículos, capacidades y referencia por categoría. Cada gráfico indica su alcance y unidad y enlaza al detalle; no se mezclan unidades. Las fotos de vehículos son referencias de categoría, compartidas entre estaciones, y nunca representan una identificación fotográfica del vehículo real. Las instrucciones extensas se sustituyen por etiquetas breves de período, alcance y corte.

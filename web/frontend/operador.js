@@ -76,7 +76,7 @@ function limpiarDespacho(limpiarPlaca = true) {
   el('estado-despacho').textContent = '';
   el('monto-despacho').textContent = '';
   el('resultado-despacho').textContent = '';
-  el('indicacion-despacho').textContent = 'Busca una placa para ver los surtidores y tarifas disponibles.';
+  el('indicacion-despacho').textContent = '';
   vehiculoDespacho = null;
   ofertasDespacho = [];
 }
@@ -112,7 +112,7 @@ async function buscarDespacho(placa) {
     vehiculoDespacho = vehiculo;
     ofertasDespacho = [...new Map(ofertas.map(oferta => [oferta.surtidor, oferta])).values()];
     el('placa-despacho').value = vehiculo.placa;
-    el('ficha-despacho').replaceChildren(fichaDetalle(fichaVehiculoOperador(vehiculo)));
+    el('ficha-despacho').replaceChildren(imagenVehiculo(vehiculo), fichaDetalle(fichaVehiculoOperador(vehiculo)));
     el('estado-despacho').textContent = '';
     if (!ofertas.length) {
       el('indicacion-despacho').textContent = vehiculo.estado !== 'ACTIVO' ? 'El vehículo está inactivo.'
@@ -320,7 +320,7 @@ async function iniciarConPlaca(placa) {
 
 function verVehiculoOperador(fila) {
   const acciones = fila.estado === 'ACTIVO' && fila.propietario_id
-    ? [botonAdmin('Registrar abastecimiento', () => ejecutar(() => iniciarConPlaca(fila.placa)))] : [];
+    ? [imagenVehiculo(fila), botonAdmin('Registrar abastecimiento', () => ejecutar(() => iniciarConPlaca(fila.placa)))] : [imagenVehiculo(fila)];
   abrirFicha(`Vehículo · ${fila.placa}`, fichaVehiculoOperador(fila), acciones);
 }
 
